@@ -1,0 +1,7 @@
+{
+  "name": "urania-runtime-bundle",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bundled Urania runtime assets shipped with MatGen",
+  "license": "MIT"
+}

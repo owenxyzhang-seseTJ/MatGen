@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>结构查看器 — MatGen</title>
+  <meta
+    name="description"
+    content="Workbench-synced molecular and crystal viewer for MatGen."
+  >
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="128x128" href="./assets/favicon-128.png">
+  <link rel="apple-touch-icon" href="./assets/favicon-512.png">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./vendor/3Dmol-min.js"></script>
+</head>
+<body>
+  <div class="page-shell">
+    <div class="page-glow page-glow-left"></div>
+    <div class="page-glow page-glow-right"></div>
+
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="ghost-button back-to-workbench" id="backToWorkbenchButton" type="button" data-i18n="backToWorkbench">← 返回工作台</button>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="ghost-button" id="resetViewButton" type="button" data-i18n="resetView">重置视角</button>
+        <button class="ghost-button" id="saveToWorkbenchButton" type="button" data-i18n="saveWorkbench">保存到工作台</button>
+        <button class="ghost-button" id="exportSvgButton" type="button" data-i18n="exportSvg">导出 SVG</button>
+        <button class="solid-button" id="snapshotButton" type="button" data-i18n="exportPng">导出 PNG</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <div class="workspace-main">
+      <aside class="panel panel-left">
+        <section class="panel-section">
+          <div class="section-heading">
+            <p class="section-kicker" data-i18n="sourceTitle">结构来源</p>
+            <h3 data-i18n="sourceHeading">工作台同步</h3>
+          </div>
+
+          <div class="workbench-source-card">
+            <span class="source-dot"></span>
+            <p data-i18n="sourceBody">此独立窗口只显示从 MatGen 工作台打开的结构。请在工作台导入文件后再打开 Viewer。</p>
+            <strong data-i18n="sourceBadge">只读入口</strong>
+          </div>
+
+          <label class="control hidden-control" id="cifBlockControl">
+            <span data-i18n="cifBlock">CIF 结构块</span>
+            <select id="cifBlockSelect"></select>
+          </label>
+
+          <label class="control hidden-control" id="cifDisorderControl">
+            <span data-i18n="disorderLabel">无序显示</span>
+            <select id="cifDisorderSelect"></select>
+          </label>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-heading">
+            <p class="section-kicker">Structure</p>
+            <h3 data-i18n="modelHeading">模型表达</h3>
+          </div>
+
+          <label class="control">
+            <span data-i18n="renderStyle">渲染样式</span>
+            <select id="stylePreset">
+              <option value="ball-stick">Ball & Stick</option>
+              <option value="sticks">Sticks</option>
+              <option value="licorice">Licorice</option>
+              <option value="pymol-premium">PyMOL Premium</option>
+              <option value="editorial-ink">Editorial Ink</option>
+              <option value="spacefill">Spacefill</option>
+              <option value="candy">Candy Gloss</option>
+              <option value="cartoon-pop">Cartoon Pop</option>
+              <option value="toybox">Toybox Deluxe</option>
+              <option value="ghost">Frosted Ghost</option>
+              <option value="crystal-lattice">Crystal Lattice</option>
+              <option value="wire">Wireframe</option>
+              <option value="line">Line</option>
+            </select>
+          </label>
+
+          <p class="fine-print" id="styleHint">
+            平衡科研可读性和视觉层次的经典球棍样式。
+          </p>
+
+          <label class="control">
+            <span data-i18n="materialMood">材质气质</span>
+            <select id="materialPreset">
+              <option value="ceramic">Ceramic</option>
+              <option value="satin">Satin</option>
+              <option value="glass">Glass</option>
+              <option value="technical">Technical</option>
+            </select>
+          </label>
+
+          <label class="control range-control">
+            <span data-i18n="atomScale">原子尺度</span>
+            <input id="atomScale" type="range" min="0.15" max="1.4" step="0.01" value="0.56">
+            <strong id="atomScaleValue">0.56</strong>
+          </label>
+
+          <label class="control range-control">
+            <span data-i18n="bondRadius">键半径</span>
+            <input id="bondRadius" type="range" min="0.04" max="0.34" step="0.01" value="0.16">
+            <strong id="bondRadiusValue">0.16</strong>
+          </label>
+
+          <label class="toggle">
+            <input id="showHydrogens" type="checkbox" checked>
+            <span data-i18n="showHydrogens">显示氢原子</span>
+          </label>
+
+          <label class="toggle">
+            <input id="autoAddHydrogens" type="checkbox" checked>
+            <span data-i18n="autoAddHydrogens">自动补氢（CNOS）</span>
+          </label>
+
+          <p class="fine-print">
+            按基础价态补足常见缺氢位点，对分子与 CIF 都生效。
+          </p>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-heading">
+            <p class="section-kicker">Optimize</p>
+            <h3 data-i18n="quickOptimize">小分子快速优化</h3>
+          </div>
+
+          <label class="control range-control">
+            <span data-i18n="optimizeSteps">优化步数</span>
+            <input id="optimizeSteps" type="range" min="40" max="320" step="20" value="160">
+            <strong id="optimizeStepsValue">160</strong>
+          </label>
+
+          <div class="stacked-actions">
+            <button class="solid-button wide-button" id="optimizeButton" type="button" data-i18n="optimizeConformer">快速优化构象</button>
+            <button class="ghost-button wide-button" id="restoreGeometryButton" type="button" data-i18n="restoreGeometry">恢复原始坐标</button>
+          </div>
+
+          <p class="fine-print" id="optimizeHint">
+            适用于小分子。优先调用本地 RDKit 的 MMFF / UFF，连不上时再回退到浏览器内优化。
+          </p>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-heading">
+            <p class="section-kicker">Crystal</p>
+            <h3 data-i18n="unitCellExpansion">晶胞与扩胞</h3>
+          </div>
+
+          <label class="control">
+            <span>CIF 视图</span>
+            <select id="cifDisplayMode">
+              <option value="full" data-i18n="fullCrystal">完整晶体（对称展开）</option>
+              <option value="motif" data-i18n="asymmetricUnit">结构基元（非对称单元）</option>
+            </select>
+          </label>
+
+          <label class="toggle">
+            <input id="showUnitCell" type="checkbox" checked>
+            <span data-i18n="drawCellBox">绘制晶胞边框与轴向</span>
+          </label>
+
+          <label class="toggle">
+            <input id="completeCifBonds" type="checkbox" checked>
+            <span data-i18n="autoRepairBonds">自动补全 CIF 漏键</span>
+          </label>
+
+          <div class="triplet-grid">
+            <label class="control compact-control">
+              <span>A</span>
+              <input id="supercellA" type="number" min="1" max="4" step="1" value="1">
+            </label>
+            <label class="control compact-control">
+              <span>B</span>
+              <input id="supercellB" type="number" min="1" max="4" step="1" value="1">
+            </label>
+            <label class="control compact-control">
+              <span>C</span>
+              <input id="supercellC" type="number" min="1" max="4" step="1" value="1">
+            </label>
+          </div>
+
+          <p class="fine-print" data-i18n="cellBondHint">载入 CIF 后可直接扩胞，也可对常见位点补全漏掉的键。</p>
+        </section>
+      </aside>
+
+      <section class="viewer-stage">
+        <div class="viewer-header">
+          <div>
+            <p class="section-kicker">Workspace</p>
+            <h3 id="currentTitle" data-i18n="waitingStructure">等待工作台结构</h3>
+          </div>
+
+          <div class="viewer-pills">
+            <span class="viewer-pill" id="formatBadge">-</span>
+            <span class="viewer-pill" id="structureBadge">-</span>
+            <span class="viewer-pill" id="atomCountBadge">0 atoms</span>
+          </div>
+        </div>
+
+        <div class="viewer-frame">
+          <div id="viewer"></div>
+          <canvas id="illustrationCanvas" aria-label="Unified molecular illustration renderer"></canvas>
+          <div class="viewer-overlay">
+            <div class="overlay-block overlay-block-wide">
+              <span class="overlay-value" id="statusText" data-i18n="emptyStatus">请从主工作台选择结构后打开结构查看器</span>
+              <span class="overlay-meta" id="serviceMeta" data-i18n="gesture">拖动旋转 · 滚轮缩放 · 右键平移</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="panel panel-right">
+        <section class="panel-section agent-panel">
+          <div class="section-heading">
+            <p class="section-kicker">Agent</p>
+            <h3>Viewer Agent</h3>
+          </div>
+
+          <div id="viewerAgentLog" class="viewer-agent-log" aria-live="polite">
+            <div class="viewer-agent-message system">
+              选中原子后可以直接描述编辑，例如“把选中的 O 沿 z 方向移动 0.1 A”，Agent 会生成新结构版本并同步回工作台。
+            </div>
+          </div>
+
+          <form id="viewerAgentForm" class="viewer-agent-form">
+            <textarea id="viewerAgentInput" rows="3" placeholder="描述要检查或编辑的结构..." data-i18n-placeholder="agentPlaceholder"></textarea>
+            <button class="solid-button" id="viewerAgentSendButton" type="submit" data-i18n="send">发送</button>
+          </form>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-heading">
+            <p class="section-kicker">Light</p>
+            <h3 data-i18n="lightingCanvas">光照与画布</h3>
+          </div>
+
+          <label class="control">
+            <span data-i18n="lightingMode">光照模式</span>
+            <select id="lightingPreset">
+              <option value="studio">Studio Soft</option>
+              <option value="northern">Northern Sky</option>
+              <option value="museum">Museum Black</option>
+              <option value="sunset">Sunset Rim</option>
+              <option value="blueprint">Blueprint Crisp</option>
+            </select>
+          </label>
+
+          <p class="fine-print" id="lightHint">
+            冷白棚拍风格，适合大多数分子与晶体模型。
+          </p>
+
+          <p class="fine-print">
+            屏幕预览、PNG 与 SVG 共用同一套投影与明暗逻辑。
+          </p>
+
+          <label class="control range-control">
+            <span data-i18n="shadowIntensity">阴影强度</span>
+            <input id="aoStrength" type="range" min="0.3" max="2.2" step="0.1" value="1.2">
+            <strong id="aoStrengthValue">1.2</strong>
+          </label>
+
+          <label class="control range-control">
+            <span data-i18n="shadowRadius">阴影半径</span>
+            <input id="aoRadius" type="range" min="2" max="12" step="0.5" value="6.5">
+            <strong id="aoRadiusValue">6.5</strong>
+          </label>
+
+          <label class="control">
+            <span data-i18n="backgroundColor">背景色</span>
+            <input id="backgroundColor" type="color" value="#f4f7fb">
+          </label>
+
+          <label class="control">
+            <span data-i18n="projectionView">投影视图</span>
+            <select id="projection">
+              <option value="perspective" data-i18n="perspective">透视</option>
+              <option value="orthographic" data-i18n="perspective">正交（无透视）</option>
+            </select>
+          </label>
+
+          <p class="fine-print" data-i18n="perspective">
+            透视更接近真实相机；正交更适合论文插图和结构对比。
+          </p>
+
+          <label class="toggle">
+            <input id="spinEnabled" type="checkbox">
+            <span data-i18n="autoRotate">自动旋转</span>
+          </label>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-heading">
+            <p class="section-kicker">View</p>
+            <h3 data-i18n="viewPresets">视角预设</h3>
+          </div>
+
+          <div class="button-row">
+            <button class="chip-button" id="viewAxisX" type="button">X 轴视角</button>
+            <button class="chip-button" id="viewAxisY" type="button">Y 轴视角</button>
+            <button class="chip-button" id="viewAxisZ" type="button">Z 轴视角</button>
+          </div>
+
+          <div class="triplet-grid">
+            <label class="control compact-control">
+              <span>h</span>
+              <input id="millerH" type="number" step="1" value="1">
+            </label>
+            <label class="control compact-control">
+              <span>k</span>
+              <input id="millerK" type="number" step="1" value="0">
+            </label>
+            <label class="control compact-control">
+              <span>l</span>
+              <input id="millerL" type="number" step="1" value="0">
+            </label>
+          </div>
+
+          <div class="stacked-actions">
+            <button class="ghost-button wide-button" id="applyMillerViewButton" type="button" data-i18n="millerViewNormal">垂直于 hkl 晶面</button>
+          </div>
+
+          <p class="fine-print" id="viewPresetHint">
+            快速切到 X / Y / Z 轴视角；晶体还支持直接看垂直于 hkl 的方向。
+          </p>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-heading">
+            <p class="section-kicker">Select</p>
+            <h3 data-i18n="atomSelection">原子选择</h3>
+          </div>
+
+          <label class="toggle">
+            <input id="atomSelectionMode" type="checkbox" checked>
+            <span data-i18n="clickToSelect">点击画布选中原子</span>
+          </label>
+
+          <div class="stacked-actions">
+            <button class="ghost-button wide-button" id="selectMoleculeButton" type="button" data-i18n="selectMolecule">选中分子</button>
+            <button class="ghost-button wide-button" id="hideSelectedButton" type="button" data-i18n="hideSelected">隐藏选中原子</button>
+            <button class="ghost-button wide-button" id="clearSelectionButton" type="button" data-i18n="clearSelection">清除选中</button>
+            <button class="ghost-button wide-button" id="showHiddenAtomsButton" type="button" data-i18n="showAll">显示全部原子</button>
+          </div>
+
+          <p class="fine-print" id="selectionHint">
+            开启后可直接点选原子，也可以把当前原子所在的整分子一并选中。
+          </p>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-heading">
+            <p class="section-kicker">Selected</p>
+            <h3 data-i18n="selectedAtomAppearance">选中原子表达</h3>
+          </div>
+
+          <p class="fine-print" id="selectedAppearanceHint">
+            只覆盖当前选中的原子，其他原子保持原来的模型表达不变。
+          </p>
+
+          <label class="control">
+            <span data-i18n="selectedStyle">选中样式</span>
+            <select id="selectedStylePreset">
+              <option value="ball-stick">Ball & Stick</option>
+              <option value="sticks">Sticks</option>
+              <option value="licorice">Licorice</option>
+              <option value="pymol-premium">PyMOL Premium</option>
+              <option value="editorial-ink">Editorial Ink</option>
+              <option value="spacefill">Spacefill</option>
+              <option value="candy">Candy Gloss</option>
+              <option value="cartoon-pop">Cartoon Pop</option>
+              <option value="toybox">Toybox Deluxe</option>
+              <option value="ghost">Frosted Ghost</option>
+              <option value="crystal-lattice">Crystal Lattice</option>
+              <option value="wire">Wireframe</option>
+              <option value="line">Line</option>
+            </select>
+          </label>
+
+          <label class="control">
+            <span data-i18n="selectedMaterial">选中材质</span>
+            <select id="selectedMaterialPreset">
+              <option value="ceramic">Ceramic</option>
+              <option value="satin">Satin</option>
+              <option value="glass">Glass</option>
+              <option value="technical">Technical</option>
+            </select>
+          </label>
+
+          <label class="control range-control">
+            <span data-i18n="atomScale">选中原子尺度</span>
+            <input id="selectedAtomScale" type="range" min="0.15" max="1.6" step="0.01" value="0.56">
+            <strong id="selectedAtomScaleValue">0.56</strong>
+          </label>
+
+          <label class="control range-control">
+            <span data-i18n="bondRadius">选中键半径</span>
+            <input id="selectedBondRadius" type="range" min="0.04" max="0.4" step="0.01" value="0.16">
+            <strong id="selectedBondRadiusValue">0.16</strong>
+          </label>
+
+          <label class="control">
+            <span data-i18n="selectedColor">选中色</span>
+            <input id="selectedAtomColor" type="color" value="#ffc857">
+          </label>
+
+          <div class="stacked-actions">
+            <button class="ghost-button wide-button" id="resetSelectedAppearanceButton" type="button" data-i18n="resetSelectedAppearance">恢复跟随全局</button>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-heading">
+            <p class="section-kicker">Bond</p>
+            <h3 data-i18n="bondEditing">化学键编辑</h3>
+          </div>
+
+          <p class="fine-print" id="bondEditHint">
+            先选中两个原子，再添加、删除或修改单键 / 双键 / 三键。
+          </p>
+
+          <div class="button-row">
+            <button class="chip-button" id="setSingleBondButton" type="button" data-i18n="setSingleBond">设为单键</button>
+            <button class="chip-button" id="setDoubleBondButton" type="button" data-i18n="setDoubleBond">设为双键</button>
+            <button class="chip-button" id="setTripleBondButton" type="button" data-i18n="setTripleBond">设为三键</button>
+          </div>
+
+          <div class="stacked-actions">
+            <button class="ghost-button wide-button" id="deleteBondButton" type="button" data-i18n="deleteBond">删除这条键</button>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-heading">
+            <p class="section-kicker">Dev</p>
+            <h3>Dev 实验功能</h3>
+          </div>
+
+          <details class="dev-panel" open>
+            <summary data-i18n="molecularBoundingBox">分子尺寸框</summary>
+
+            <div class="stacked-actions">
+              <button class="ghost-button wide-button" id="measureSelectedButton" type="button" data-i18n="measureSelected">框住当前选中分子</button>
+              <button class="ghost-button wide-button" id="clearMeasureButton" type="button" data-i18n="clearMeasure">清除尺寸框</button>
+            </div>
+
+            <p class="fine-print" id="measureHint">
+              先选中一个或多个原子，再一键用长方体框住对应的小分子，并把边缘原子的原子半径一并计入尺寸。
+            </p>
+          </details>
+
+          <div style="display: none;" hidden aria-hidden="true">
+            <select id="poreProbePreset"><option value="N2"></option><option value="custom"></option></select>
+            <select id="poreSurfaceMode"><option value="accessible-void"></option></select>
+            <select id="poreComponentFilter"><option value="all"></option></select>
+            <select id="poreColorMode"><option value="solid"></option></select>
+            <input id="poreSolidColor" type="color" value="#5ac8fa">
+            <input id="poreOpacity" type="range" min="0.08" max="0.9" step="0.02" value="0.38">
+            <strong id="poreOpacityValue">0.38</strong>
+            <input id="poreSmooth" type="range" min="0" max="2" step="1" value="1">
+            <strong id="poreSmoothValue">1</strong>
+            <button id="generatePoreButton" type="button"></button>
+            <button id="analyzePoreButton" type="button"></button>
+            <button id="exportPoreObjButton" type="button"></button>
+            <button id="clearPoreButton" type="button"></button>
+            <input id="poreCustomProbeRadius" type="range" min="0.8" max="2.4" step="0.05" value="1.20">
+            <strong id="poreCustomProbeRadiusValue">1.20</strong>
+            <select id="porePercolationFilter"><option value="any"></option></select>
+            <input id="poreHighAccuracy" type="checkbox" checked>
+            <input id="poreShowRaw" type="checkbox">
+            <p id="poreHint"></p>
+            <div id="poreLegend" hidden></div>
+            <div id="poreResults"></div>
+          </div>
+
+          <details class="dev-panel" open>
+            <summary data-i18n="undoGroup">撤回</summary>
+
+            <div class="stacked-actions">
+              <button class="ghost-button wide-button" id="undoButton" type="button" data-i18n="undoStep">返回上一步</button>
+            </div>
+
+            <p class="fine-print" id="undoHint">
+              最多保留最近 5 步编辑与实验操作。
+            </p>
+          </details>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-heading">
+            <p class="section-kicker">Palette</p>
+            <h3 data-i18n="elementColors">元素颜色</h3>
+          </div>
+
+          <div id="elementPalette" class="element-palette"></div>
+        </section>
+      </aside>
+      </div>
+
+      <section class="summary-stage" aria-label="Structure summary">
+        <div class="summary-stage-head">
+          <div>
+            <p class="summary-kicker">Summary</p>
+            <h3 data-i18n="structureSummary">结构摘要与晶体参数</h3>
+          </div>
+        </div>
+
+        <div class="summary-grid">
+          <article class="summary-card summary-card-hero">
+            <p class="summary-label" data-i18n="currentStructure">当前结构</p>
+            <h4 id="fileNameInfo">4,4'- 联吡啶.mol</h4>
+            <p class="summary-formula" id="formulaInfo">C12 H8 N2</p>
+            <div class="summary-chip-row">
+              <span class="summary-chip" id="fileTypeInfo">SDF / MOL</span>
+              <span class="summary-chip" id="elementsInfo">C, N</span>
+            </div>
+          </article>
+
+          <article class="summary-card">
+            <p class="summary-label" data-i18n="crystalInfo">晶体信息</p>
+            <dl class="info-list info-list-compact">
+              <div>
+                <dt data-i18n="unitCellFormula">完整晶胞化学式</dt>
+                <dd id="unitCellFormulaInfo" data-i18n="notApplicable">不适用</dd>
+              </div>
+              <div>
+                <dt data-i18n="spaceGroup">空间群</dt>
+                <dd id="spaceGroupInfo" data-i18n="notApplicable">不适用</dd>
+              </div>
+              <div>
+                <dt data-i18n="crystalSystem">晶系</dt>
+                <dd id="crystalSystemInfo" data-i18n="notApplicable">不适用</dd>
+              </div>
+              <div>
+                <dt data-i18n="cellParameters">晶胞参数</dt>
+                <dd id="cellParametersInfo" data-i18n="notApplicable">不适用</dd>
+              </div>
+            </dl>
+          </article>
+
+          <article class="summary-card">
+            <p class="summary-label" data-i18n="currentState">当前状态</p>
+            <dl class="info-list info-list-compact">
+              <div>
+                <dt data-i18n="supercellSetting">扩胞设置</dt>
+                <dd id="supercellInfo">1 × 1 × 1</dd>
+              </div>
+              <div>
+                <dt data-i18n="conformerState">构象状态</dt>
+                <dd id="conformerInfo" data-i18n="originalCoordinates">原始导入坐标</dd>
+              </div>
+              <div>
+                <dt data-i18n="hydrogenAtoms">氢原子</dt>
+                <dd id="hydrogenInfo" data-i18n="sourceFileDisplay">源文件显示</dd>
+              </div>
+              <div>
+                <dt>CIF 补键</dt>
+                <dd id="bondRepairInfo" data-i18n="cifOnly">仅 CIF 启用</dd>
+              </div>
+            </dl>
+          </article>
+
+          <article class="summary-card">
+            <p class="summary-label" data-i18n="editState">编辑状态</p>
+            <dl class="info-list info-list-compact">
+              <div>
+                <dt data-i18n="disorderMode">无序模式</dt>
+                <dd id="disorderInfo" data-i18n="showAll">显示全部</dd>
+              </div>
+              <div>
+                <dt data-i18n="atomSelection">原子选择</dt>
+                <dd id="selectionInfo">0 selected / 0 hidden</dd>
+              </div>
+              <div>
+                <dt data-i18n="bondEditState">键编辑</dt>
+                <dd id="bondEditInfo" data-i18n="selectTwoAtoms">请选中两个原子</dd>
+              </div>
+            </dl>
+          </article>
+        </div>
+      </section>
+
+      <p class="workspace-signature" data-i18n="contactNote">如有需要，欢迎联系 owenxyzhang@gmail.com。</p>
+    </main>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

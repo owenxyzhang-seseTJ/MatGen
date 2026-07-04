@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GenMat Viewer 使用说明</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #eef3f8;
+      --surface: rgba(255, 255, 255, 0.84);
+      --surface-strong: rgba(255, 255, 255, 0.92);
+      --line: rgba(102, 119, 142, 0.14);
+      --text: #111824;
+      --muted: #667487;
+      --accent: #0a84ff;
+      --shadow: 0 24px 64px rgba(37, 53, 80, 0.08);
+      --radius-xl: 30px;
+      --radius-lg: 22px;
+      --radius-md: 16px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 12% 8%, rgba(204, 227, 255, 0.76), transparent 22%),
+        radial-gradient(circle at 88% 4%, rgba(223, 236, 255, 0.78), transparent 18%),
+        linear-gradient(180deg, #fbfcfe 0%, #f5f8fc 38%, var(--bg) 100%);
+    }
+
+    a {
+      color: inherit;
+    }
+
+    .shell {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 24px 20px 48px;
+    }
+
+    .hero,
+    .section-card,
+    .step-card,
+    .feature-card,
+    .note-card {
+      border: 1px solid var(--line);
+      background: linear-gradient(180deg, var(--surface-strong), var(--surface));
+      backdrop-filter: blur(18px) saturate(128%);
+      box-shadow: var(--shadow);
+    }
+
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.2fr) minmax(320px, 420px);
+      gap: 24px;
+      padding: 28px;
+      border-radius: var(--radius-xl);
+    }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+
+    .brand-row img.logo-mark {
+      width: 58px;
+      height: 58px;
+    }
+
+    .brand-row img.app-icon {
+      width: 62px;
+      height: 62px;
+      border-radius: 18px;
+      box-shadow: 0 12px 24px rgba(81, 109, 150, 0.16);
+    }
+
+    .eyebrow {
+      margin: 0 0 6px;
+      color: var(--muted);
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+    }
+
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+
+    h1 {
+      font-size: clamp(2rem, 4vw, 3.2rem);
+      letter-spacing: -0.05em;
+      line-height: 1;
+      margin-bottom: 14px;
+    }
+
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      min-height: 36px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(105, 125, 150, 0.14);
+      background: rgba(255, 255, 255, 0.78);
+      color: var(--muted);
+      font-size: 0.94rem;
+    }
+
+    .hero-visual {
+      padding: 16px;
+      border-radius: 24px;
+      background:
+        radial-gradient(circle at 18% 18%, rgba(255, 255, 255, 0.86), transparent 28%),
+        radial-gradient(circle at 82% 14%, rgba(214, 230, 255, 0.8), transparent 24%),
+        linear-gradient(180deg, #fafdff 0%, #eef5fc 100%);
+      border: 1px solid rgba(143, 166, 194, 0.16);
+    }
+
+    .hero-visual svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .section {
+      margin-top: 18px;
+    }
+
+    .section-card {
+      border-radius: var(--radius-xl);
+      padding: 22px;
+    }
+
+    .section-header {
+      display: flex;
+      justify-content: space-between;
+      gap: 18px;
+      align-items: flex-end;
+      margin-bottom: 18px;
+    }
+
+    .section-header h2 {
+      font-size: 1.5rem;
+      letter-spacing: -0.04em;
+    }
+
+    .install-grid,
+    .feature-grid,
+    .note-grid {
+      display: grid;
+      gap: 14px;
+    }
+
+    .install-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .feature-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .note-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .step-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .step-card,
+    .feature-card,
+    .note-card {
+      min-width: 0;
+      padding: 18px;
+      border-radius: var(--radius-lg);
+    }
+
+    .step-index {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      margin-bottom: 14px;
+      border-radius: 50%;
+      background: rgba(10, 132, 255, 0.12);
+      color: var(--accent);
+      font-weight: 700;
+    }
+
+    .step-card h3,
+    .feature-card h3,
+    .note-card h3 {
+      margin-bottom: 10px;
+      font-size: 1.04rem;
+      letter-spacing: -0.02em;
+    }
+
+    .step-card p,
+    .feature-card p,
+    .note-card p,
+    .install-item p {
+      color: var(--muted);
+      line-height: 1.7;
+    }
+
+    .install-item {
+      padding: 20px;
+      border-radius: var(--radius-lg);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(245, 249, 255, 0.72));
+      border: 1px solid rgba(109, 129, 154, 0.12);
+    }
+
+    .install-item strong {
+      display: block;
+      margin-bottom: 10px;
+      font-size: 1.04rem;
+      letter-spacing: -0.02em;
+    }
+
+    .inline-code {
+      display: inline-block;
+      margin-top: 12px;
+      padding: 9px 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(117, 137, 161, 0.12);
+      background: rgba(255, 255, 255, 0.82);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88rem;
+      color: #2e4058;
+      overflow-wrap: anywhere;
+    }
+
+    .mini-diagram {
+      width: 100%;
+      margin-top: 12px;
+      border-radius: 18px;
+      overflow: hidden;
+      border: 1px solid rgba(118, 139, 165, 0.12);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.76), rgba(245, 250, 255, 0.68));
+    }
+
+    .mini-diagram svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .footer {
+      margin-top: 18px;
+      padding: 18px 4px 0;
+      color: #7a889b;
+      font-size: 0.9rem;
+      text-align: center;
+    }
+
+    @media (max-width: 1024px) {
+      .hero,
+      .install-grid,
+      .feature-grid,
+      .step-grid,
+      .note-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .section-header {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <section class="hero">
+      <div>
+        <div class="brand-row">
+          <img class="logo-mark" src="./assets/lattice-logo-mark.svg" alt="GenMat Viewer logo">
+          <img class="app-icon" src="./assets/lattice-icon-1024.png" alt="GenMat Viewer app icon">
+        </div>
+        <p class="eyebrow">User Guide</p>
+        <h1>GenMat Viewer 使用说明</h1>
+        <div class="hero-meta">
+          <span class="chip">MOL / SDF / XYZ / PDB / MOL2 / CIF</span>
+          <span class="chip">本地可运行</span>
+          <span class="chip">Mac / Windows</span>
+          <span class="chip">PNG / SVG 一致导出</span>
+        </div>
+      </div>
+
+      <div class="hero-visual" aria-hidden="true">
+        <svg viewBox="0 0 420 310" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#fbfdff"/>
+              <stop offset="100%" stop-color="#edf5fd"/>
+            </linearGradient>
+            <linearGradient id="panel" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="rgba(255,255,255,0.96)"/>
+              <stop offset="100%" stop-color="rgba(245,249,255,0.84)"/>
+            </linearGradient>
+          </defs>
+          <rect width="420" height="310" rx="26" fill="url(#bg)"/>
+          <rect x="18" y="20" width="100" height="192" rx="18" fill="url(#panel)" stroke="rgba(122,145,176,0.18)"/>
+          <rect x="132" y="20" width="174" height="192" rx="22" fill="url(#panel)" stroke="rgba(122,145,176,0.18)"/>
+          <rect x="320" y="20" width="82" height="192" rx="18" fill="url(#panel)" stroke="rgba(122,145,176,0.18)"/>
+          <rect x="18" y="224" width="384" height="68" rx="20" fill="url(#panel)" stroke="rgba(122,145,176,0.18)"/>
+          <circle cx="214" cy="112" r="28" fill="#919191"/>
+          <circle cx="176" cy="84" r="18" fill="#ababe0"/>
+          <circle cx="252" cy="84" r="18" fill="#df5e5e"/>
+          <circle cx="174" cy="146" r="16" fill="#167a9e"/>
+          <circle cx="255" cy="145" r="16" fill="#167a9e"/>
+          <path d="M190 94 L203 104" stroke="#8797ab" stroke-width="11" stroke-linecap="round"/>
+          <path d="M239 94 L226 104" stroke="#8797ab" stroke-width="11" stroke-linecap="round"/>
+          <path d="M187 136 L200 122" stroke="#8797ab" stroke-width="11" stroke-linecap="round"/>
+          <path d="M242 136 L229 122" stroke="#8797ab" stroke-width="11" stroke-linecap="round"/>
+          <circle cx="214" cy="112" r="38" fill="none" stroke="rgba(255,191,71,0.92)" stroke-width="4"/>
+          <rect x="30" y="36" width="74" height="10" rx="5" fill="#dce8f6"/>
+          <rect x="30" y="56" width="60" height="10" rx="5" fill="#e7eff8"/>
+          <rect x="334" y="36" width="54" height="10" rx="5" fill="#dce8f6"/>
+          <rect x="334" y="56" width="42" height="10" rx="5" fill="#e7eff8"/>
+          <rect x="36" y="240" width="108" height="18" rx="9" fill="#ffffff"/>
+          <rect x="156" y="240" width="96" height="18" rx="9" fill="#ffffff"/>
+          <rect x="264" y="240" width="120" height="18" rx="9" fill="#ffffff"/>
+          <rect x="36" y="265" width="348" height="12" rx="6" fill="#edf2f8"/>
+        </svg>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-card">
+        <div class="section-header">
+          <div>
+            <p class="eyebrow">Install</p>
+            <h2>安装与启动</h2>
+          </div>
+        </div>
+
+        <div class="install-grid">
+          <div class="install-item">
+            <strong>macOS</strong>
+            <p>双击 `GenMat Viewer.app` 即可启动。若通过安装镜像分发，可先打开 `.dmg`，再把应用拖入应用程序文件夹。</p>
+            <div class="inline-code">dist/GenMat Viewer.app</div>
+          </div>
+          <div class="install-item">
+            <strong>Windows</strong>
+            <p>推荐使用 `Setup.exe` 安装。安装完成后，程序会用本地桌面方式启动，不需要用户手动配置环境。</p>
+            <div class="inline-code">Setup.exe</div>
+          </div>
+          <div class="install-item">
+            <strong>源码方式</strong>
+            <p>也可以直接打开 `index.html`，但这种方式不会自动拉起本地 RDKit 服务；小分子 MMFF / UFF 优化需要桌面版或本地服务已启动。</p>
+            <div class="inline-code">index.html / start.command / start.bat</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-card">
+        <div class="section-header">
+          <div>
+            <p class="eyebrow">Workflow</p>
+            <h2>基础使用流程</h2>
+          </div>
+        </div>
+
+        <div class="step-grid">
+          <article class="step-card">
+            <span class="step-index">1</span>
+            <h3>导入结构</h3>
+            <p>支持 `MOL / SDF / XYZ / PDB / MOL2 / CIF`。可以拖拽进窗口，也可以点击“打开结构文件”。</p>
+          </article>
+          <article class="step-card">
+            <span class="step-index">2</span>
+            <h3>调整表达</h3>
+            <p>用左侧工作台设置样式、材质、原子尺度、键半径、是否显示氢原子，以及晶胞和超胞。</p>
+          </article>
+          <article class="step-card">
+            <span class="step-index">3</span>
+            <h3>选择与编辑</h3>
+            <p>直接点选原子；可扩展到整分子，再对选中原子单独改颜色和模型表达，也能新增、删除或修改化学键。</p>
+          </article>
+          <article class="step-card">
+            <span class="step-index">4</span>
+            <h3>统一导出</h3>
+            <p>屏幕预览、PNG 和 SVG 共用一套统一插画渲染逻辑，所以导出的结果和当前看到的画面保持一致。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-card">
+        <div class="section-header">
+          <div>
+            <p class="eyebrow">Features</p>
+            <h2>核心功能说明</h2>
+          </div>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <h3>分子与晶体视图</h3>
+            <p>分子支持常见球棍、棒状、空间填充和更偏展示型的高级风格；CIF 支持完整晶体与结构基元两种视图，并可显示晶胞和超胞。</p>
+            <div class="mini-diagram">
+              <svg viewBox="0 0 420 160" xmlns="http://www.w3.org/2000/svg">
+                <rect width="420" height="160" fill="#f7fbff"/>
+                <rect x="24" y="28" width="140" height="104" rx="18" fill="#ffffff" stroke="rgba(114,134,161,0.12)"/>
+                <rect x="196" y="28" width="200" height="104" rx="18" fill="#ffffff" stroke="rgba(114,134,161,0.12)"/>
+                <circle cx="90" cy="80" r="20" fill="#919191"/>
+                <circle cx="61" cy="58" r="12" fill="#ababe0"/>
+                <circle cx="118" cy="58" r="12" fill="#df5e5e"/>
+                <path d="M72 66 L81 72" stroke="#8c9caf" stroke-width="9" stroke-linecap="round"/>
+                <path d="M108 66 L99 72" stroke="#8c9caf" stroke-width="9" stroke-linecap="round"/>
+                <path d="M236 52 L336 52 L336 112 L236 112 Z" fill="none" stroke="#94abc8" stroke-width="3"/>
+                <path d="M258 38 L358 38 L358 98 L258 98 Z" fill="none" stroke="#c3d4ea" stroke-width="3"/>
+                <path d="M236 52 L258 38" stroke="#aac0dc" stroke-width="3"/>
+                <path d="M336 52 L358 38" stroke="#aac0dc" stroke-width="3"/>
+                <path d="M336 112 L358 98" stroke="#aac0dc" stroke-width="3"/>
+                <path d="M236 112 L258 98" stroke="#aac0dc" stroke-width="3"/>
+                <circle cx="270" cy="72" r="12" fill="#167a9e"/>
+                <circle cx="320" cy="72" r="12" fill="#df5e5e"/>
+                <circle cx="295" cy="98" r="12" fill="#ababe0"/>
+                <path d="M281 77 L309 77" stroke="#8c9caf" stroke-width="10" stroke-linecap="round"/>
+                <path d="M278 81 L291 90" stroke="#8c9caf" stroke-width="10" stroke-linecap="round"/>
+                <path d="M316 81 L302 90" stroke="#8c9caf" stroke-width="10" stroke-linecap="round"/>
+              </svg>
+            </div>
+          </article>
+
+          <article class="feature-card">
+            <h3>自动补氢与 RDKit 优化</h3>
+            <p>对常见 `C / N / O / S` 位点支持自动补氢；小分子可优先走本地 RDKit 的 `MMFF / UFF` 进行构象优化，不可用时再回退到浏览器内优化。</p>
+            <div class="mini-diagram">
+              <svg viewBox="0 0 420 160" xmlns="http://www.w3.org/2000/svg">
+                <rect width="420" height="160" fill="#f7fbff"/>
+                <path d="M76 84 C120 40, 162 124, 214 82" fill="none" stroke="#91a4bb" stroke-width="10" stroke-linecap="round"/>
+                <circle cx="76" cy="84" r="15" fill="#919191"/>
+                <circle cx="150" cy="56" r="15" fill="#df5e5e"/>
+                <circle cx="214" cy="82" r="15" fill="#ababe0"/>
+                <circle cx="108" cy="46" r="9" fill="#e7eff8"/>
+                <circle cx="174" cy="120" r="9" fill="#e7eff8"/>
+                <path d="M254 42 L360 42" stroke="#d4e2f1" stroke-width="14" stroke-linecap="round"/>
+                <path d="M254 80 L326 80" stroke="#d4e2f1" stroke-width="14" stroke-linecap="round"/>
+                <path d="M254 118 L346 118" stroke="#d4e2f1" stroke-width="14" stroke-linecap="round"/>
+                <rect x="254" y="34" width="94" height="16" rx="8" fill="#0a84ff"/>
+                <rect x="254" y="72" width="62" height="16" rx="8" fill="#57a5ff"/>
+                <rect x="254" y="110" width="78" height="16" rx="8" fill="#89c0ff"/>
+              </svg>
+            </div>
+          </article>
+
+          <article class="feature-card">
+            <h3>选择、整分子选择与键编辑</h3>
+            <p>先点一个或多个原子，再点“选中分子”即可扩展到所在连通分子。选中两个原子后，可新增、删除，或切换单键、双键、三键。</p>
+            <div class="mini-diagram">
+              <svg viewBox="0 0 420 160" xmlns="http://www.w3.org/2000/svg">
+                <rect width="420" height="160" fill="#f7fbff"/>
+                <circle cx="86" cy="82" r="18" fill="#167a9e"/>
+                <circle cx="138" cy="82" r="18" fill="#919191"/>
+                <circle cx="190" cy="82" r="18" fill="#ababe0"/>
+                <circle cx="242" cy="82" r="18" fill="#df5e5e"/>
+                <path d="M102 82 L122 82" stroke="#8a9db4" stroke-width="11" stroke-linecap="round"/>
+                <path d="M154 82 L174 82" stroke="#8a9db4" stroke-width="11" stroke-linecap="round"/>
+                <path d="M206 82 L226 82" stroke="#8a9db4" stroke-width="11" stroke-linecap="round"/>
+                <circle cx="138" cy="82" r="28" fill="none" stroke="rgba(255,191,71,0.95)" stroke-width="4"/>
+                <circle cx="190" cy="82" r="28" fill="none" stroke="rgba(255,191,71,0.95)" stroke-width="4"/>
+                <rect x="284" y="40" width="106" height="28" rx="14" fill="#ffffff" stroke="rgba(111,131,157,0.14)"/>
+                <rect x="284" y="76" width="106" height="28" rx="14" fill="#ffffff" stroke="rgba(111,131,157,0.14)"/>
+                <rect x="284" y="112" width="106" height="28" rx="14" fill="#ffffff" stroke="rgba(111,131,157,0.14)"/>
+                <text x="337" y="59" text-anchor="middle" font-size="14" fill="#4d6078" font-family="SF Pro Display, sans-serif">选中分子</text>
+                <text x="337" y="95" text-anchor="middle" font-size="14" fill="#4d6078" font-family="SF Pro Display, sans-serif">设为双键</text>
+                <text x="337" y="131" text-anchor="middle" font-size="14" fill="#4d6078" font-family="SF Pro Display, sans-serif">删除这条键</text>
+              </svg>
+            </div>
+          </article>
+
+          <article class="feature-card">
+            <h3>视角、hkl 与统一导出</h3>
+            <p>可一键切到 `X / Y / Z` 轴视角；对晶体还能输入 `hkl`，直接调整到垂直于对应晶面的视角。导出时 `PNG` 和 `SVG` 会尽量与当前画面一致。</p>
+            <div class="mini-diagram">
+              <svg viewBox="0 0 420 160" xmlns="http://www.w3.org/2000/svg">
+                <rect width="420" height="160" fill="#f7fbff"/>
+                <path d="M82 118 L82 46" stroke="#ff6b6b" stroke-width="4"/>
+                <path d="M82 118 L144 118" stroke="#57c878" stroke-width="4"/>
+                <path d="M82 118 L118 86" stroke="#5498ff" stroke-width="4"/>
+                <text x="82" y="38" text-anchor="middle" font-size="14" fill="#ff6b6b" font-family="SF Pro Display, sans-serif">Z</text>
+                <text x="154" y="121" font-size="14" fill="#57c878" font-family="SF Pro Display, sans-serif">X</text>
+                <text x="120" y="80" font-size="14" fill="#5498ff" font-family="SF Pro Display, sans-serif">Y</text>
+                <rect x="198" y="38" width="186" height="84" rx="20" fill="#ffffff" stroke="rgba(111,131,157,0.14)"/>
+                <text x="291" y="66" text-anchor="middle" font-size="14" fill="#4d6078" font-family="SF Pro Display, sans-serif">h = 1   k = 1   l = 0</text>
+                <text x="291" y="92" text-anchor="middle" font-size="16" fill="#243245" font-family="SF Pro Display, sans-serif">垂直于 hkl 晶面</text>
+                <rect x="212" y="100" width="70" height="12" rx="6" fill="#0a84ff"/>
+                <rect x="290" y="100" width="80" height="12" rx="6" fill="#91c4ff"/>
+              </svg>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-card">
+        <div class="section-header">
+          <div>
+            <p class="eyebrow">Export</p>
+            <h2>导出与展示建议</h2>
+          </div>
+        </div>
+
+        <div class="note-grid">
+          <article class="note-card">
+            <h3>PNG 导出</h3>
+            <p>适合直接用于报告、PPT 和网页。先把视角、背景色、投影方式和样式调好，再点击“导出 PNG”。当前画布看到的内容就是主要输出依据。</p>
+          </article>
+          <article class="note-card">
+            <h3>SVG 导出</h3>
+            <p>适合论文插图和后续在矢量软件中继续微调。统一插画渲染会保持球体、键和晶胞线框的整体观感，方便后期排版。</p>
+          </article>
+          <article class="note-card">
+            <h3>透视与正交</h3>
+            <p>展示型图片通常可以保留透视；如果是结构对比、晶格示意或排版整齐的论文图，建议切到正交投影。</p>
+          </article>
+          <article class="note-card">
+            <h3>小分子优化</h3>
+            <p>桌面版会优先调用本地 RDKit 做 MMFF / UFF 优化。若你只是直接双击 `index.html`，则需要本地服务已经启动，否则会回退到浏览器内优化。</p>
+          </article>
+          <article class="note-card">
+            <h3>本地编辑闭环</h3>
+            <p>GenMat Viewer 聚焦结构审阅、原子选择、键编辑、显示样式、Miller 视角、小分子优化和图片导出。需要进入计算流程时，把结构保存回 MatGen，再由 agent 生成 RASPA/VASP 任务。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <div class="footer">
+      GenMat Viewer · Designed by Xiaoyu Zhang at Tongji, shaped together with Codex · Prepared in the spirit of Gu Yifan's Lab · Contact: owenxyzhang@gmail.com
+    </div>
+  </div>
+</body>
+</html>

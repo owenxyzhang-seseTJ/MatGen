@@ -1,0 +1,15 @@
+interface:
+  display_name: Theory Computation Workflow
+  short_description: Automate RASPA/VASP workflows, parsing, monitoring, and course-report
+    documentation.
+  icon: ⚛️
+  accent_color: '#3B82F6'
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true

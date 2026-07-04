@@ -1,0 +1,559 @@
+/* ============================================================
+   Lattice Studio — Design System (migrated from webapp-render)
+   Scoped under .lattice-viewer to avoid polluting global CSS.
+   ============================================================ */
+
+.lattice-viewer {
+  /* ─── Palette (inherited from --matgen-* CSS variables) ─── */
+  --bg:           var(--matgen-color-bg-layout);
+  --surface:      var(--matgen-color-bg-container);
+  --surface-2:    var(--matgen-color-bg-elevated);
+  --surface-3:    var(--matgen-color-bg-muted);
+  --border:       var(--matgen-color-border);
+  --border-hover: var(--matgen-color-primary);
+  --text:         var(--matgen-color-text-base);
+  --text-dim:     var(--matgen-color-text-tertiary);
+  --accent:       var(--matgen-color-primary);
+  --accent-glow:  var(--matgen-shadow-primary);
+  --success:      var(--matgen-color-success);
+  --warning:      var(--matgen-color-warning);
+  --danger:      var(--matgen-color-error);
+  --magenta:      #ff4fd8;   /* brand accent, not in matgen palette */
+
+  /* ─── Viewer ─── */
+  --viewer-bg:    var(--matgen-color-bg-viewer);
+  --unit-cell:    var(--matgen-color-primary);
+
+  /* ─── Spacing ─── */
+  --sp-1: var(--matgen-spacing-xs);
+  --sp-2: var(--matgen-spacing-sm);
+  --sp-3: var(--matgen-spacing-base);
+  --sp-4: var(--matgen-spacing-lg);
+  --sp-6: var(--matgen-spacing-xl);
+
+  /* ─── Radius ─── */
+  --r-sm: var(--matgen-radius-sm);
+  --r-md: var(--matgen-radius-lg);
+  --r-lg: 16px;
+  --r-full: var(--matgen-radius-full);
+
+  /* ─── Font ─── */
+  --font: var(--matgen-font-family);
+  --mono: var(--matgen-font-family-mono);
+
+  /* ─── Transition ─── */
+  --ease: cubic-bezier(.4, 0, .2, 1);
+
+  /* Apply to children */
+  color: var(--text);
+  font-family: var(--font);
+}
+
+/* ============================================================
+   Page Layout (matching Lattice Studio three-panel layout)
+   ============================================================ */
+
+.lattice-viewer .lattice-root {
+  display: flex;
+  height: 100%;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.lattice-viewer .panel-left {
+  width: 280px;
+  min-width: 280px;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.lattice-viewer .panel-center {
+  flex: 1;
+  position: relative;
+  background: var(--viewer-bg);
+  overflow: hidden;
+}
+
+.lattice-viewer .panel-right {
+  width: 280px;
+  min-width: 280px;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+/* ============================================================
+   Panel Sections (collapsible)
+   ============================================================ */
+
+.lattice-viewer .panel-section {
+  border-bottom: 1px solid var(--border);
+}
+
+.lattice-viewer .panel-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--sp-3) var(--sp-4);
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--ease) 150ms;
+}
+
+.lattice-viewer .panel-section-header:hover {
+  background: var(--surface-2);
+}
+
+.lattice-viewer .panel-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+}
+
+.lattice-viewer .panel-section-body {
+  padding: 0 var(--sp-4) var(--sp-4);
+}
+
+/* ============================================================
+   Controls (sliders, toggles, selects)
+   ============================================================ */
+
+.lattice-viewer .ctrl-label {
+  display: block;
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-bottom: var(--sp-1);
+}
+
+.lattice-viewer .ctrl-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  outline: none;
+  margin: var(--sp-2) 0;
+}
+
+.lattice-viewer .ctrl-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  cursor: pointer;
+  box-shadow: 0 0 6px var(--accent-glow);
+  transition: transform 150ms var(--ease);
+}
+
+.lattice-viewer .ctrl-range::-webkit-slider-thumb:hover {
+  transform: scale(1.25);
+}
+
+.lattice-viewer .ctrl-select {
+  width: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  font-family: var(--font);
+  outline: none;
+  cursor: pointer;
+  transition: border-color 150ms var(--ease);
+}
+
+.lattice-viewer .ctrl-select:hover { border-color: var(--border-hover); }
+.lattice-viewer .ctrl-select:focus { border-color: var(--accent); }
+
+/* ============================================================
+   Buttons
+   ============================================================ */
+
+.lattice-viewer .btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-family: var(--font);
+  cursor: pointer;
+  transition: all 150ms var(--ease);
+}
+
+.lattice-viewer .btn-ghost:hover {
+  background: var(--surface-2);
+  border-color: var(--border-hover);
+}
+
+.lattice-viewer .btn-ghost.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.lattice-viewer .btn-solid {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r-sm);
+  border: none;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  font-family: var(--font);
+  cursor: pointer;
+  transition: all 150ms var(--ease);
+  box-shadow: 0 2px 8px var(--accent-glow);
+}
+
+.lattice-viewer .btn-solid:hover {
+  filter: brightness(1.15);
+  box-shadow: 0 4px 16px var(--accent-glow);
+}
+
+.lattice-viewer .btn-icon {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: all 150ms var(--ease);
+  font-size: 14px;
+}
+
+.lattice-viewer .btn-icon:hover {
+  background: var(--surface-2);
+  color: var(--text);
+  border-color: var(--border-hover);
+}
+
+.lattice-viewer .btn-icon.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* ============================================================
+   Floating Bar (ChemDraw-style)
+   ============================================================ */
+
+.lattice-viewer .viewer-floating-bar {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+  z-index: 100;
+  animation: lattice-float-in 400ms var(--ease) both;
+}
+
+@keyframes lattice-float-in {
+  from { opacity: 0; transform: translateX(-50%) translateY(12px); }
+  to   { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+.lattice-viewer .bar-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--border);
+  margin: 0 4px;
+}
+
+.lattice-viewer .bar-btn {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-md);
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: all 150ms var(--ease);
+  font-size: 15px;
+  position: relative;
+}
+
+.lattice-viewer .bar-btn:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.lattice-viewer .bar-btn.active {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 2px 8px var(--accent-glow);
+}
+
+.lattice-viewer .bar-btn .badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+
+/* ============================================================
+   View Cube (matching Lattice Studio)
+   ============================================================ */
+
+.lattice-viewer .view-cube-container {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 80px;
+  height: 80px;
+}
+
+.lattice-viewer .view-cube {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  transform-style: preserve-3d;
+}
+
+/* ============================================================
+   Status Bar (bottom of viewer)
+   ============================================================ */
+
+.lattice-viewer .viewer-status-bar {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--sp-4);
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-dim);
+  z-index: 50;
+}
+
+/* ============================================================
+   Structure Summary Cards (bottom of left panel)
+   ============================================================ */
+
+.lattice-viewer .structure-summary {
+  display: flex;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  overflow-x: auto;
+}
+
+.lattice-viewer .summary-card {
+  min-width: 80px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  text-align: center;
+}
+
+.lattice-viewer .summary-card .label {
+  font-size: 10px;
+  color: var(--text-dim);
+  text-transform: uppercase;
+}
+
+.lattice-viewer .summary-card .value {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  font-family: var(--mono);
+}
+
+/* ============================================================
+   Element Color Palette (right panel)
+   ============================================================ */
+
+.lattice-viewer .element-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  padding: var(--sp-2) 0;
+}
+
+.lattice-viewer .element-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 150ms var(--ease);
+}
+
+.lattice-viewer .element-chip:hover {
+  border-color: var(--border-hover);
+  transform: scale(1.05);
+}
+
+.lattice-viewer .element-chip .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+/* ============================================================
+   Animations
+   ============================================================ */
+
+@keyframes lattice-chrome-rise {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.lattice-viewer .animate-in {
+  animation: lattice-chrome-rise 350ms var(--ease) both;
+}
+
+/* ============================================================
+   Scrollbar
+   ============================================================ */
+
+.lattice-viewer ::-webkit-scrollbar { width: 5px; }
+.lattice-viewer ::-webkit-scrollbar-track { background: transparent; }
+.lattice-viewer ::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: var(--r-full);
+}
+.lattice-viewer ::-webkit-scrollbar-thumb:hover { background: var(--border-hover); }
+
+/* ============================================================
+   Responsive
+   ============================================================ */
+
+@media (max-width: 1200px) {
+  .lattice-viewer .panel-left,
+  .lattice-viewer .panel-right {
+    width: 240px;
+    min-width: 240px;
+  }
+}
+
+@media (max-width: 760px) {
+  .lattice-viewer .panel-left,
+  .lattice-viewer .panel-right {
+    display: none;
+  }
+}
+
+/* ============================================================
+   Drag-Drop Overlay Animations (Codex/WorkBuddy style)
+   ============================================================ */
+
+@keyframes lattice-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes lattice-fade-out {
+  from { opacity: 1; }
+  to   { opacity: 0; }
+}
+
+@keyframes lattice-scale-in {
+  from { opacity: 0; transform: scale(0.92); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+@keyframes lattice-pulse-border {
+  0%, 100% { border-color: #5c6bff; box-shadow: 0 0 0 0 rgba(92, 107, 255, 0.4); }
+  50%      { border-color: #8b96ff; box-shadow: 0 0 24px 4px rgba(92, 107, 255, 0.25); }
+}
+
+@keyframes lattice-bounce-in {
+  0%   { transform: scale(0.8); opacity: 0; }
+  50%  { transform: scale(1.05); }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+.lattice-viewer .matgen-drop-overlay {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 160ms ease, visibility 160ms ease;
+}
+
+.lattice-viewer .matgen-drop-overlay.matgen-active {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* Overlay inner card animation */
+.lattice-viewer .matgen-drop-overlay.matgen-active .matgen-drop-card {
+  animation: lattice-bounce-in 350ms var(--ease) both;
+}
+
+/* ===========================================================
+   Structure Appear Animation (used by ViewerCanvas.tsx)
+   =========================================================== */
+
+.lattice-viewer .matgen-structure-appear {
+  animation: lattice-chrome-rise 350ms var(--ease) both;
+}
+
+/* ===========================================================
+   Coordinate Axes (used by CoordinateAxes.tsx)
+   =========================================================== */
+
+.lattice-viewer .matgen-coordinate-axes {
+  background: var(--surface-2, rgba(22, 22, 42, 0.85));
+  border-radius: var(--r-md, 10px);
+  border: 1px solid var(--border, rgba(42, 42, 74, 0.6));
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: var(--matgen-shadow-md);
+  transition: border-color 150ms var(--ease), box-shadow 150ms var(--ease);
+}
+
+.lattice-viewer .matgen-coordinate-axes:hover {
+  border-color: var(--border-hover);
+  box-shadow: var(--matgen-shadow-lg);
+}

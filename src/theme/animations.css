@@ -1,0 +1,271 @@
+/**
+ * MatGen — Animation System
+ *
+ * Easing tokens, duration tokens, keyframes, and utility classes.
+ * All animation durations reference CSS variables (--matgen-dur-*)
+ * so ThemeProvider can adjust them dynamically.
+ */
+
+/* ─── Easing Tokens ─── */
+
+:root {
+  --matgen-ease-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --matgen-ease-in-out: cubic-bezier(0.4, 0, 0.6, 1);
+  --matgen-ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* ─── Duration Tokens ─── */
+
+:root {
+  --matgen-dur-fast: 150ms;
+  --matgen-dur-normal: 250ms;
+  --matgen-dur-slow: 400ms;
+}
+
+/* ─── Keyframes ─── */
+
+@keyframes matgen-msg-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes matgen-structure-appear {
+  0% {
+    opacity: 0;
+    filter: blur(6px);
+  }
+  60% {
+    opacity: 1;
+    filter: blur(0);
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes matgen-pulse-dot {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.4);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(34, 197, 94, 0);
+  }
+}
+
+@keyframes mg-spin {
+  from { rotate: 0deg; }
+  to   { rotate: 360deg; }
+}
+
+@keyframes mg-popup-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.97); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes matgen-cursor-blink {
+  0%, 50% {
+    opacity: 1;
+  }
+  51%, 100% {
+    opacity: 0;
+  }
+}
+
+@keyframes matgen-scale-in {
+  from {
+    opacity: 0;
+    scale: 0.95;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+@keyframes matgen-slide-in-right {
+  from {
+    translate: 100% 0;
+  }
+  to {
+    translate: 0 0;
+  }
+}
+
+@keyframes matgen-slide-out-right {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: 100% 0;
+  }
+}
+
+@keyframes matgen-panel-slide-in-left {
+  from {
+    translate: -100% 0;
+  }
+  to {
+    translate: 0 0;
+  }
+}
+
+@keyframes matgen-panel-slide-out-left {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: -100% 0;
+  }
+}
+
+@keyframes matgen-panel-slide-in-right {
+  from {
+    translate: 100% 0;
+  }
+  to {
+    translate: 0 0;
+  }
+}
+
+@keyframes matgen-panel-slide-out-right {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: 100% 0;
+  }
+}
+
+/* ─── Utility Classes ─── */
+
+.matgen-fade-in {
+  animation: matgen-scale-in var(--matgen-dur-normal) var(--matgen-ease-out) both;
+}
+
+.matgen-msg-in {
+  animation: matgen-msg-in var(--matgen-dur-normal) var(--matgen-ease-out) both;
+}
+
+.matgen-pulse-online {
+  animation: matgen-pulse-dot 2s infinite ease-out;
+}
+
+.matgen-cursor-blink {
+  animation: matgen-cursor-blink 1s steps(2) infinite;
+}
+
+/* ── D4: Structure load animation ── */
+
+.matgen-structure-appear {
+  animation: matgen-structure-appear var(--matgen-dur-slow) var(--matgen-ease-out) both;
+}
+
+.matgen-btn-hover {
+  transition: background 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
+}
+
+.matgen-btn-hover:hover {
+  box-shadow: 0 0 0 1px rgba(74, 144, 217, 0.15), 0 1px 4px rgba(0,0,0,0.06);
+}
+
+.matgen-btn-hover:active {
+  box-shadow: none;
+}
+
+/* ─── Panel Slide Animation ─── */
+
+.matgen-panel-animated {
+  transition: transform var(--matgen-dur-normal) var(--matgen-ease-out);
+}
+
+.matgen-panel-animated.matgen-panel-hidden-left {
+  transform: translateX(-100%);
+}
+
+.matgen-panel-animated.matgen-panel-hidden-right {
+  transform: translateX(100%);
+}
+
+/* ─── Search Radar Pulse Animation ─── */
+
+/* Ping ring around the search button when search is active */
+@keyframes matgen-radar-ping {
+  0% {
+    opacity: 0.6;
+    scale: 1;
+  }
+  100% {
+    opacity: 0;
+    scale: 1.8;
+  }
+}
+
+/* Pulse ring on click */
+@keyframes matgen-pulse-ring {
+  0% {
+    opacity: 0.7;
+    scale: 0.8;
+    border-width: 3px;
+  }
+  60% {
+    opacity: 0.3;
+    scale: 1.2;
+    border-width: 1.5px;
+  }
+  100% {
+    opacity: 0;
+    scale: 1.6;
+    border-width: 0.5px;
+  }
+}
+
+/* ─── Voice Recording Pulse ─── */
+
+@keyframes matgen-rec-pulse {
+  0% {
+    background: rgba(220, 38, 38, 0.08);
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.3);
+  }
+  50% {
+    background: rgba(220, 38, 38, 0.15);
+    box-shadow: 0 0 0 6px rgba(220, 38, 38, 0.05);
+  }
+  100% {
+    background: rgba(220, 38, 38, 0.08);
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.3);
+  }
+}
+
+/* Full-screen radar sweep (optional, for future use) */
+@keyframes matgen-radar-sweep {
+  0% {
+    transform: rotate(0deg);
+    opacity: 0.15;
+  }
+  50% {
+    opacity: 0.25;
+  }
+  100% {
+    transform: rotate(360deg);
+    opacity: 0.15;
+  }
+}
+
+/* ─── Prefers Reduced Motion ─── */
+
+@media (prefers-reduced-motion: reduce) {
+  .matgen-panel-animated,
+  .matgen-fade-in,
+  .matgen-msg-in,
+  .matgen-pulse-online,
+  .matgen-btn-hover {
+    transition: none !important;
+    animation: none !important;
+  }
+}
