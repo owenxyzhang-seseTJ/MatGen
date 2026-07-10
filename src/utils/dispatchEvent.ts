@@ -141,6 +141,8 @@ export function dispatchUraniaEvent(event: UraniaFrontendEvent): void {
         params: p.params,
         timestamp: Date.now(),
         timeoutSec: p.timeoutSec,
+        sessionId: store.sessionId || undefined,
+        turnId: store.activeTurnId || undefined,
       });
       break;
     }
@@ -149,6 +151,7 @@ export function dispatchUraniaEvent(event: UraniaFrontendEvent): void {
       flushStreamBuffer();
       store.finalizeStreaming();
       store.endSession();
+      store.setActiveTurn(null);
       store.addMessage({
         id: 'cancel-' + Date.now(),
         role: 'system',
@@ -165,6 +168,7 @@ export function dispatchUraniaEvent(event: UraniaFrontendEvent): void {
       flushStreamBuffer();
       store.finalizeStreaming();
       store.endSession();
+      store.setActiveTurn(null);
       {
         const pid = useProjectStore.getState().currentProject?.projectId;
         if (pid) store.loadProjectSessions(pid);

@@ -12,7 +12,7 @@ const enUS = {
   'app.name': 'MatGen',
 
   // Top bar
-  'top.uraniaRuntime': 'Urania Runtime',
+  'top.uraniaRuntime': 'Agent Runtime',
   'top.online': 'Online',
   'top.offline': 'Offline',
   'top.autonomy.label': 'Autonomy',
@@ -45,10 +45,11 @@ const enUS = {
   'left.spaceGroup': 'SG',
   'left.lattice': 'a,b,c',
   'left.atoms': 'Atoms',
-  'left.uraniaRuntime': 'Urania Runtime',
+  'left.uraniaRuntime': 'Agent Runtime',
   'left.runtime': 'Runtime',
   'left.planner.mock': 'Mock',
   'left.planner.urania-rpc': 'Urania RPC',
+  'left.planner.runtime-rpc': 'Pi/Urania RPC',
   'left.planner.llm': 'LLM/API',
   'left.model': 'Model',
   'left.context': 'Context',

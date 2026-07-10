@@ -58,7 +58,7 @@ export function translateRawUraniaEvent(raw: Record<string, unknown>): UraniaFro
           toolName: (raw.tool_name || raw.toolName) as string || 'unknown',
           params: (raw.params as Record<string, unknown>) || {},
           status: ((raw.status as string) || 'preparing') as 'preparing' | 'waiting_confirmation' | 'running',
-          riskLevel: ((raw.risk_level || raw.riskLevel) as string || 'safe') as 'safe' | 'medium' | 'high',
+          riskLevel: ((raw.risk_level || raw.riskLevel) as string || 'safe') as 'safe' | 'medium' | 'high' | 'unknown',
           requiresConfirmation: Boolean(raw.requires_confirmation || raw.requiresConfirmation),
         },
       };
@@ -125,7 +125,7 @@ export function translateRawUraniaEvent(raw: Record<string, unknown>): UraniaFro
           callId: (raw.call_id || raw.callId) as string || '',
           toolName: (raw.tool_name || raw.toolName) as string || '',
           description: (raw.description as string) || '',
-          riskLevel: ((raw.risk_level || raw.riskLevel) as string || 'medium') as 'medium' | 'high',
+          riskLevel: ((raw.risk_level || raw.riskLevel) as string || 'medium') as 'medium' | 'high' | 'unknown',
           params: (raw.params as Record<string, unknown>) || {},
           timeoutSec: (raw.timeout_sec || raw.timeoutSec) as number | undefined,
         },

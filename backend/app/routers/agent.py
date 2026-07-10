@@ -9,7 +9,7 @@ import uuid
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from ..db import get_db
 from ..services.urania_planner import (
@@ -25,6 +25,81 @@ logger = logging.getLogger('urania.backend')
 router = APIRouter()
 
 
+def _planner_with_tracer() -> UraniaPlanner:
+    planner: UraniaPlanner = planner_from_env()
+    state = get_state()
+    if hasattr(planner, '_set_tracer') or hasattr(planner, 'tracer'):
+        planner.tracer = state.tracer  # type: ignore[attr-defined]
+    return planner
+
+
+@router.post('/api/agent/sessions/{session_id}/turns')
+async def create_agent_turn(session_id: str, body: dict):
+    """Create a durable background turn; events are consumed separately."""
+    message = str(body.get('message') or '')
+    context = body.get('context') or {}
+    if not message.strip():
+        raise HTTPException(400, 'message is required')
+    service = get_state().agent_turns
+    if service is None:
+        raise HTTPException(503, 'Agent turn service unavailable')
+    try:
+        turn = await service.start_turn(
+            session_id=session_id, message=message, context=context, planner=_planner_with_tracer(),
+        )
+    except RuntimeError as exc:
+        if 'already has active turn' in str(exc):
+            raise HTTPException(409, str(exc))
+        raise
+    return JSONResponse(status_code=202, content=turn)
+
+
+@router.get('/api/agent/sessions/{session_id}/turns/{turn_id}/events')
+async def stream_agent_turn_events(session_id: str, turn_id: str, after: int = 0):
+    service = get_state().agent_turns
+    if service is None:
+        raise HTTPException(503, 'Agent turn service unavailable')
+    return StreamingResponse(
+        service.stream_events(session_id, turn_id, after),
+        media_type='text/event-stream',
+        headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'},
+    )
+
+
+@router.post('/api/agent/sessions/{session_id}/turns/{turn_id}/confirmations/{call_id}')
+async def resolve_agent_turn_confirmation(session_id: str, turn_id: str, call_id: str, body: dict):
+    decision = {'approved': 'approve', 'rejected': 'reject'}.get(
+        str(body.get('decision') or body.get('action') or ''),
+        str(body.get('decision') or body.get('action') or ''),
+    )
+    if decision not in {'approve', 'reject'}:
+        raise HTTPException(400, 'decision must be approve or reject')
+    service = get_state().agent_turns
+    if service is None:
+        raise HTTPException(503, 'Agent turn service unavailable')
+    try:
+        result = await service.resolve_confirmation(
+            session_id=session_id, turn_id=turn_id, call_id=call_id,
+            decision=decision, context=body.get('context') or {}, planner=_planner_with_tracer(),
+        )
+    except KeyError:
+        raise HTTPException(404, 'Turn not found')
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc))
+    return JSONResponse(status_code=202, content=result)
+
+
+@router.post('/api/agent/sessions/{session_id}/turns/{turn_id}/cancel')
+async def cancel_agent_turn(session_id: str, turn_id: str):
+    service = get_state().agent_turns
+    if service is None:
+        raise HTTPException(503, 'Agent turn service unavailable')
+    try:
+        return await service.cancel(session_id, turn_id)
+    except KeyError:
+        raise HTTPException(404, 'Turn not found')
+
+
 @router.post('/api/agent/run')
 async def agent_run(request: Request, body: dict):
     """Start a Urania agent session."""
@@ -32,10 +107,8 @@ async def agent_run(request: Request, body: dict):
     message = body.get('message', '')
     context = body.get('context', {})
 
-    planner: UraniaPlanner = planner_from_env()
+    planner = _planner_with_tracer()
     state = get_state()
-    if hasattr(planner, '_set_tracer') or hasattr(planner, 'tracer'):
-        planner.tracer = state.tracer  # type: ignore[attr-defined]
 
     async def _sse_with_disconnect():
         async for event in state.agent_harness.run_session(session_id, message, context, planner):
@@ -47,6 +120,7 @@ async def agent_run(request: Request, body: dict):
     return StreamingResponse(
         _sse_with_disconnect(),
         media_type='text/event-stream',
+        headers={'Deprecation': 'true', 'Sunset': 'version=2'},
     )
 
 
@@ -59,10 +133,8 @@ async def agent_resume(request: Request, body: dict):
     if not session_id:
         raise HTTPException(400, 'Missing sessionId')
 
-    planner: UraniaPlanner = planner_from_env()
+    planner = _planner_with_tracer()
     state = get_state()
-    if hasattr(planner, '_set_tracer') or hasattr(planner, 'tracer'):
-        planner.tracer = state.tracer  # type: ignore[attr-defined]
 
     async def _sse_with_disconnect():
         async for event in state.agent_harness.resume_after_confirmation(session_id, call_id, context, planner):
@@ -74,6 +146,7 @@ async def agent_resume(request: Request, body: dict):
     return StreamingResponse(
         _sse_with_disconnect(),
         media_type='text/event-stream',
+        headers={'Deprecation': 'true', 'Sunset': 'version=2'},
     )
 
 

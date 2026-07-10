@@ -16,19 +16,24 @@ router = APIRouter()
 async def health_check():
     pi_config = UraniaRuntimeConfig.from_env()
     online = urania_available()
-    planner = 'mock' if pi_config.runtime == 'mock' else ('urania-rpc' if pi_config.command else 'llm')
+    planner = 'mock' if pi_config.runtime == 'mock' else ('runtime-rpc' if pi_config.command else 'llm')
+    runtime_status = {
+        'runtime': pi_config.runtime,
+        'kind': pi_config.kind,
+        'source': pi_config.source,
+        'planner': planner,
+        'status': 'online' if online else 'offline',
+        'command': pi_config.command,
+        'extension': _discover_extension_path(),
+        'modelsPath': pi_config.models_path,
+    }
     return {
         'status': 'ok',
         'timestamp': time.time(),
         'version': '1.0.0',
-        'urania': {
-            'runtime': pi_config.runtime,
-            'planner': planner,
-            'status': 'online' if online else 'offline',
-            'command': pi_config.command,
-            'extension': _discover_extension_path(),
-            'modelsPath': pi_config.models_path,
-        },
+        'agentRuntime': runtime_status,
+        # One-release read-only compatibility alias.
+        'urania': runtime_status,
     }
 
 

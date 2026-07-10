@@ -343,7 +343,11 @@ def consolidate_memories(project_id: str, limit: int = 30) -> int:
     if not episodes and not procedure:
         return 0
     now_ms = int(time.time() * 1000)
-    all_recent = (episodes or []) + (procedure or [])
+    all_recent = [
+        memory for memory in (episodes or []) + (procedure or [])
+        if (memory.get('metadata') or {}).get('status', 'active') == 'active'
+        and (memory.get('metadata') or {}).get('evidenceKind') == 'positive'
+    ]
     # Group by topic (extract shared terms from titles)
     topic_groups: dict[str, list[dict]] = {}
     for mem in all_recent:
@@ -360,25 +364,47 @@ def consolidate_memories(project_id: str, limit: int = 30) -> int:
             topic_groups.setdefault(topic, []).append(mem)
     consolidated = 0
     for topic, group in topic_groups.items():
-        if len(group) < 2:
+        sources: dict[str, dict] = {}
+        for memory in group:
+            meta = memory.get('metadata') or {}
+            source_id = str(
+                meta.get('sourceSessionId') or meta.get('sessionId')
+                or meta.get('experimentId') or memory.get('memoryId') or ''
+            )
+            if source_id:
+                sources[source_id] = memory
+        if len(sources) < 2:
             continue
         try:
-            avg_conf = sum(float(m.get('metadata', {}).get('confidence', 0.5) or 0.5) for m in group) / len(group)
+            selected = list(sources.values())
+            avg_conf = sum(float(m.get('metadata', {}).get('confidence', 0.5) or 0.5) for m in selected) / len(selected)
             new_conf = min(0.88, avg_conf + 0.08)
-            titles = [m.get('title', '') for m in group[:5]]
+            titles = [m.get('title', '') for m in selected[:5]]
             summary = ' | '.join(titles[:3])
+            memory_id = f'consolidated-{topic}'
             with get_db() as db:
-                db.upsert_project_memory(
+                previous_evidence = {row.get('evidence_id') for row in db.list_memory_evidence(memory_id)}
+                evidence_ids = {f'{memory_id}-source-{source_id}' for source_id in sources}
+                if evidence_ids and evidence_ids.issubset(previous_evidence):
+                    continue
+                consolidated_memory = db.upsert_project_memory(
                     project_id, 'workflow_pattern',
                     f'Consolidated: {topic}',
-                    f'Consolidated from {len(group)} sessions: {summary}',
+                    f'Consolidated from {len(sources)} independent sessions/experiments: {summary}',
                     {'tier': 'procedural', 'source': 'consolidation',
                      'confidence': round(new_conf, 3), 'status': 'active',
                      'evidenceKind': 'positive', 'score': round(new_conf, 3),
-                     'observedCount': len(group),
+                     'observedCount': len(sources),
                      'consolidatedAt': now_ms},
-                    memory_id=f'consolidated-{topic}-{uuid.uuid4().hex[:6]}',
+                    memory_id=memory_id,
                 )
+                for source_id, source_memory in sources.items():
+                    db.add_memory_evidence(
+                        evidence_id=f'{memory_id}-source-{source_id}',
+                        memory_id=consolidated_memory['memoryId'], project_id=project_id,
+                        session_id=str((source_memory.get('metadata') or {}).get('sourceSessionId') or ''),
+                        outcome='positive', metadata={'sourceMemoryId': source_memory.get('memoryId')},
+                    )
             consolidated += 1
         except Exception:
             continue

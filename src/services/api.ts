@@ -129,7 +129,9 @@ export async function checkHealth(): Promise<{ status: string }> {
 
 export async function getAgentStatus(): Promise<{
   runtime: 'real' | 'mock';
-  planner: 'urania-rpc' | 'llm' | 'mock';
+  planner: 'runtime-rpc' | 'urania-rpc' | 'llm' | 'mock';
+  kind?: 'pi' | 'urania' | 'llm' | 'mock';
+  source?: string;
   status: 'online' | 'offline' | 'error';
   command: string;
   modelsPath: string;
@@ -215,40 +217,6 @@ export interface ToolSchemaItem {
 
 export async function getToolSchemas(): Promise<{ tools: ToolSchemaItem[]; count: number }> {
   return api('/tools/schema');
-}
-
-// ─── Agent (Urania) ───
-
-/**
- * Start a Urania agent session. Returns a ReadableStream of SSE events
- * that should be fed into the event handler pipeline.
- */
-export async function runAgentSession(request: {
-  sessionId: string;
-  message: string;
-  context: Record<string, unknown>;
-  signal?: AbortSignal;
-}): Promise<Response> {
-  return apiFetch('/agent/run', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    signal: request.signal,
-    body: JSON.stringify(request),
-  });
-}
-
-export async function resumeAgentSession(request: {
-  sessionId: string;
-  callId?: string;
-  context?: Record<string, unknown>;
-  signal?: AbortSignal;
-}): Promise<Response> {
-  return apiFetch('/agent/resume', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    signal: request.signal,
-    body: JSON.stringify(request),
-  });
 }
 
 // ─── Workflows ───

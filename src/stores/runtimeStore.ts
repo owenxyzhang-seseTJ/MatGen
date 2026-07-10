@@ -19,7 +19,7 @@ interface RuntimeState {
 
   // ─── Urania agent ───
   uraniaStatus: UraniaStatus;
-  uraniaPlanner: 'urania-rpc' | 'llm' | 'mock';
+  uraniaPlanner: 'runtime-rpc' | 'urania-rpc' | 'llm' | 'mock';
   uraniaCommand: string;
 
   // ─── Models ───

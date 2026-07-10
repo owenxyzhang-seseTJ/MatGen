@@ -69,3 +69,13 @@ async def generate_research_report(run_id: str):
         raise HTTPException(404, f'Research run {run_id} not found')
     except Exception as exc:
         raise HTTPException(500, f'Research report failed: {exc}')
+
+
+@router.post('/api/research/runs/{run_id}/complete')
+async def complete_research_run(run_id: str):
+    try:
+        return _runtime().complete(run_id)
+    except KeyError:
+        raise HTTPException(404, f'Research run {run_id} not found')
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))

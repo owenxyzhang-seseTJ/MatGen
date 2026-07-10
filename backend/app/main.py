@@ -100,11 +100,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     tracer = create_tracer()
     from .services.agent_harness import AgentHarness
     agent_harness = AgentHarness(tool_registry, DATA_DIR, tracer=tracer)
+    from .services.agent_turns import AgentTurnService
+    agent_turns = AgentTurnService(agent_harness)
 
     # Publish shared state into the AppState singleton for routers.
     state = get_state()
     state.tool_registry = tool_registry
     state.agent_harness = agent_harness
+    state.agent_turns = agent_turns
     state.tracer = tracer
     state.data_dir = DATA_DIR
     state.db_path = DB_PATH

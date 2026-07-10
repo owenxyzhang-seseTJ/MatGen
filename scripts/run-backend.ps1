@@ -12,7 +12,7 @@ $HostName = if ($env:MATGEN_BACKEND_HOST) { $env:MATGEN_BACKEND_HOST } else { "1
 function Test-BackendPython {
   param([string]$PythonBin)
   if (-not (Test-Path $PythonBin)) { return $false }
-  & $PythonBin -c "import fastapi, uvicorn" *> $null
+  & $PythonBin -c "import sys; assert sys.version_info >= (3, 10); import fastapi, uvicorn" *> $null
   return $LASTEXITCODE -eq 0
 }
 
@@ -37,20 +37,23 @@ if ($env:MATGEN_PYTHON) {
   $PythonBin = $LocalVenvPython
 }
 
-if (-not $env:MATGEN_URANIA_COMMAND) {
+if (-not $env:MATGEN_AGENT_COMMAND) {
+  $BundledPiExe = Join-Path $RootDir "vendor\pi\pi.exe"
   $BundledUraniaExe = Join-Path $RootDir "vendor\urania\urania.exe"
-  if (Test-Path $BundledUraniaExe) {
-    $env:MATGEN_URANIA_COMMAND = $BundledUraniaExe
+  if (Test-Path $BundledPiExe) {
+    $env:MATGEN_AGENT_COMMAND = $BundledPiExe
+  } elseif (Test-Path $BundledUraniaExe) {
+    $env:MATGEN_AGENT_COMMAND = $BundledUraniaExe
   }
 }
 
-if (-not $env:MATGEN_URANIA_EXTENSION) {
+if (-not $env:MATGEN_AGENT_EXTENSION) {
   $ExtensionJs = Join-Path $RootDir "urania-extensions\urania-tools.js"
   $ExtensionTs = Join-Path $RootDir "urania-extensions\urania-tools.ts"
   if (Test-Path $ExtensionJs) {
-    $env:MATGEN_URANIA_EXTENSION = $ExtensionJs
+    $env:MATGEN_AGENT_EXTENSION = $ExtensionJs
   } elseif (Test-Path $ExtensionTs) {
-    $env:MATGEN_URANIA_EXTENSION = $ExtensionTs
+    $env:MATGEN_AGENT_EXTENSION = $ExtensionTs
   }
 }
 

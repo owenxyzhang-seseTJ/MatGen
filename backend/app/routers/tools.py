@@ -4,7 +4,7 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from .state import get_state
 
@@ -82,6 +82,18 @@ async def confirm_tool(request: dict):
         raise HTTPException(400, 'Need call_id and action (approve/reject)')
 
     try:
-        return await get_state().agent_harness.confirm_tool(call_id, action)
+        result = await get_state().agent_harness.confirm_tool(call_id, action)
+        return JSONResponse(
+            content=result,
+            headers={'Deprecation': 'true', 'Sunset': 'version=2'},
+        )
     except ValueError as exc:
         raise HTTPException(400, str(exc))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc))
+    except TimeoutError as exc:
+        raise HTTPException(410, str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc))

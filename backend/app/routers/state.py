@@ -20,6 +20,7 @@ from ..tools import ToolRegistry
 class AppState:
     tool_registry: ToolRegistry = field(default_factory=ToolRegistry)
     agent_harness: object | None = None
+    agent_turns: object | None = None
     tracer: Optional[BaseTracer] = None
     data_dir: Path = field(default_factory=lambda: Path.home() / '.matgen' / 'data')
     db_path: Path = field(default_factory=lambda: Path.home() / '.matgen' / 'data' / 'urania.db')

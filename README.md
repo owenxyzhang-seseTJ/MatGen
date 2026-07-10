@@ -80,29 +80,207 @@ MatGen は、材料計算を一回限りのチャットではなく、構造準�
 - モデル設定: OpenAI-compatible provider、デフォルトモデル、API key の暗号化保存に対応します。
 - 安全性と観測性: workflow event、activation、body-size limit、ローカル秘密情報の除外を扱います。
 
+## Agent Core Architecture
+
+MatGen's agent core is a turn-based, event-driven system where the backend owns tool execution, confirmation, persistence, and memory — while the planner (LLM, Pi, Urania, or mock) owns only planning.
+
+### Unified Planner Interface
+
+All planners implement `UraniaPlanner` with three async generator methods:
+
+- `plan(session_id, user_message, context)` — initial planning for a turn
+- `continue_after_tools(session_id, user_message, context, tool_results)` — continue the loop after tool observations (default: reconstructs continuation prompt and calls `plan`)
+- `summarize_tool_results(session_id, user_message, context, tool_results)` — terminal summary when budget is exhausted
+
+Runtime selection via `MATGEN_AGENT_RUNTIME=auto|pi|urania|llm|mock` with auto-detection order and legacy env var aliases (`MATGEN_URANIA_COMMAND`, `TCLAW_PI_COMMAND`, etc.).
+
+### Plan-Act-Observe Loop (`_run_loop`)
+
+The shared `_run_loop` method encapsulates the entire bounded loop:
+
+1. **Plan**: Call planner (`plan` or `continue_after_tools`) → stream `ToolCallEvent` / `TextDeltaEvent` / `SessionDoneEvent`
+2. **Act**: For each `ToolCallEvent` — check budget, execute tool (with retry, timeout, risk assessment), emit `ToolResultEvent` or `ConfirmationRequiredEvent`
+3. **Observe**: Feed tool results back to planner via `continue_after_tools`; repeat until budget exhausted or planner signals done
+4. **Summarize**: When budget exhausted, switch to `summarize_tool_results` for terminal answer
+
+Budget is **per-turn** (`maxToolCallsPerTurn`, default 5), not per-session. Loop detection warns at 3 repeated calls and stops at 5. Checkpoints are saved after each tool execution for crash recovery.
+
+### Tool-Call State Machine
+
+```
+planned → waiting_confirmation → approved → running → completed / failed
+                                    ↓
+                              rejected / expired / cancelled
+```
+
+Confirmation resolution is transactional: `resolve_tool_confirmation()` uses `BEGIN IMMEDIATE` with conditional `WHERE call_id=? AND session_id=? AND status='waiting_confirmation'`, preventing replay attacks and race conditions. The `ToolPolicyPipeline` cache skips confirmation for recently-approved identical tool+params combinations within a TTL window.
+
+### Turn-Based API & Event Envelopes
+
+```
+POST /api/agent/sessions/{sessionId}/turns              → create turn
+GET  /api/agent/sessions/{sessionId}/turns/{turnId}/events?after={seq}  → SSE stream
+POST /api/agent/sessions/{sessionId}/turns/{turnId}/confirmations/{callId}  → approve/reject
+POST /api/agent/sessions/{sessionId}/turns/{turnId}/cancel              → cancel turn
+```
+
+Every event is wrapped in an envelope with `sessionId`, `turnId`, and monotonic `sequence`. Events are replayable via the `after` cursor parameter. One active turn per session is enforced by a DB constraint.
+
+Legacy endpoints (`/api/agent/run`, `/api/agent/resume`, `/api/tools/confirm`) are preserved with `Deprecation: true` headers.
+
+### Memory Evidence Ledger
+
+Memories are not trusted by default. The `memory_evidence` table links each memory to turns, tool calls, artifacts, and experiments:
+
+- **Draft memories** (tier=`working`, status=`draft`, confidence=0.35) are created by `SaveMemoryTool`
+- **Evidence deduplication**: confidence is recomputed from deduplicated evidence per turn
+- **Consolidation**: requires 2+ distinct source sessions/experiments; idempotent via evidence_id subset check
+- **Context injection**: archived/superseded memories are excluded; CJK-aware ranking prioritizes memories matching the current user message
+
+### Research Evidence Chain
+
+The research runtime validates all evidence server-side:
+
+- Client-supplied `success`/`score`/`metrics` are **never trusted** — only `evidenceRefs` (callIds/artifactIds) are validated against the DB
+- Cross-run node dispatch is rejected (a node from run-A cannot be dispatched in run-B)
+- **Best-practice promotion** requires 2+ independent verified experiments (distinct callIds with `completed` status)
+- Dispatch without evidence sets node status to `pending_evidence` (no memory promotion)
+- Research conflicts (same route, different outcomes) record `research_conflict` memories
+
+### Frontend Agent Transport
+
+The unified `agentTransport.ts` provides four operations:
+
+- `createAgentTurn` — POST to create a new turn
+- `streamAgentTurn` — SSE subscription with sequence-based dedup and retry
+- `resolveTurnConfirmation` — POST to approve/reject a tool confirmation
+- `cancelAgentTurn` — POST to cancel an active turn
+
+The Zustand `agentSessionStore` tracks `activeTurnId` / `lastEventSequence` for event ordering. `dispatchEvent.ts` maps event types to store mutations (tool calls, artifacts, confirmations, workflow patches, memory writes).
+
+### Schema Migrations
+
+Transactional, numbered migrations with backup/rollback:
+
+1. `agent_turns` + `tool_calls` state machine tables
+2. Memory field normalization + `memory_evidence` table
+3. One-active-turn constraint + event sequence uniqueness
+
 ```mermaid
 flowchart LR
     U["User"] --> UI["MatGen UI<br/>React + Electron"]
-    UI --> H["Urania Harness"]
-    H --> API["FastAPI Backend"]
-    API --> S["Structure Tools"]
-    API --> L["Literature and Recipe Tools"]
-    API --> C["Compute Workflow Tools"]
-    API --> J["SSH and Slurm Job Tools"]
-    C --> E1["VASP / CP2K / LAMMPS / Gaussian"]
-    C --> E2["RASPA3 / Charge / Packing Resources"]
-    API --> D["Project Data<br/>~/.matgen/data"]
+    UI --> AT["AgentTransport<br/>createAgentTurn / streamAgentTurn"]
+    AT --> API["FastAPI Backend<br/>Turn-based API"]
+    API --> H["AgentHarness<br/>_run_loop"]
+    H --> P["Planner<br/>Pi / Urania / LLM / Mock"]
+    H --> T["Tool Registry<br/>Structure / Compute / SSH / Memory"]
+    API --> DB["SQLite<br/>tool_calls / memory_evidence / agent_turns"]
+    T --> E1["VASP / CP2K / LAMMPS / Gaussian"]
+    T --> E2["RASPA3 / PACMOF / Packmol"]
+    T --> J["SSH / Slurm HPC"]
 ```
 
 ```mermaid
 flowchart TD
-    A["Import a structure or research task"] --> B["Urania interprets the request"]
-    B --> C["Select a backend tool or workflow template"]
-    C --> D["Generate editable inputs and artifacts"]
-    D --> E["Run local preparation or submit remote HPC jobs"]
-    E --> F["Collect logs, artifacts, and parsed outputs"]
-    F --> G["Return summaries, files, and suggested next steps"]
+    A["User sends message"] --> B["createAgentTurn"]
+    B --> C["_run_loop: plan phase"]
+    C --> D{"Planner requests tool?"}
+    D -->|"Yes"| E["Execute tool<br/>(risk check → confirm? → run)"]
+    E --> F["Persist result + checkpoint"]
+    F --> G{"Budget remaining?"}
+    G -->|"Yes"| H["_run_loop: observe → continue_after_tools"]
+    H --> D
+    G -->|"No"| I["summarize_tool_results"]
+    D -->|"No"| I
+    I --> J["Memory writes + belief update"]
+    J --> K["session_done event"]
 ```
+
+## Agent Core 架构
+
+MatGen 的 agent 核心是一个基于 turn 的事件驱动系统：后端拥有工具执行、确认、持久化和记忆，而 planner（LLM / Pi / Urania / Mock）只负责规划。
+
+### 统一 Planner 接口
+
+所有 planner 实现 `UraniaPlanner`，提供三个 async generator 方法：
+
+- `plan(session_id, user_message, context)` — turn 的初始规划
+- `continue_after_tools(session_id, user_message, context, tool_results)` — 工具观察后继续循环（默认：重建 continuation prompt 并调用 `plan`）
+- `summarize_tool_results(session_id, user_message, context, tool_results)` — budget 耗尽时的终局总结
+
+运行时选择：`MATGEN_AGENT_RUNTIME=auto|pi|urania|llm|mock`，支持自动检测顺序和旧环境变量别名。
+
+### Plan-Act-Observe 循环（`_run_loop`）
+
+共享的 `_run_loop` 方法封装了完整的受限循环：
+
+1. **Plan**：调用 planner（`plan` 或 `continue_after_tools`）→ 流式产出 `ToolCallEvent` / `TextDeltaEvent` / `SessionDoneEvent`
+2. **Act**：对每个 `ToolCallEvent` — 检查 budget、执行工具（含重试、超时、风险评估）、产出 `ToolResultEvent` 或 `ConfirmationRequiredEvent`
+3. **Observe**：将工具结果通过 `continue_after_tools` 反馈给 planner；重复直到 budget 耗尽或 planner 发出 done
+4. **Summarize**：budget 耗尽时切换到 `summarize_tool_results` 给出终局回答
+
+Budget 是 **turn 级别**的（`maxToolCallsPerTurn`，默认 5），不跨 turn 累计。循环检测在 3 次重复调用时警告、5 次时停止。每次工具执行后保存 checkpoint 用于崩溃恢复。
+
+### 工具调用状态机
+
+```
+planned → waiting_confirmation → approved → running → completed / failed
+                                    ↓
+                              rejected / expired / cancelled
+```
+
+确认解析是事务化的：`resolve_tool_confirmation()` 使用 `BEGIN IMMEDIATE` 加条件 `WHERE call_id=? AND session_id=? AND status='waiting_confirmation'`，防止重放攻击和竞态条件。`ToolPolicyPipeline` 缓存可在 TTL 窗口内跳过最近已批准的相同工具+参数组合的确认。
+
+### Turn-based API 与事件 Envelope
+
+```
+POST /api/agent/sessions/{sessionId}/turns              → 创建 turn
+GET  /api/agent/sessions/{sessionId}/turns/{turnId}/events?after={seq}  → SSE 流
+POST /api/agent/sessions/{sessionId}/turns/{turnId}/confirmations/{callId}  → 批准/拒绝
+POST /api/agent/sessions/{sessionId}/turns/{turnId}/cancel              → 取消 turn
+```
+
+每个事件包装在 envelope 中，包含 `sessionId`、`turnId` 和单调递增的 `sequence`。事件可通过 `after` 游标参数重放。每个 session 只允许一个活跃 turn（DB 约束强制）。
+
+旧端点（`/api/agent/run`、`/api/agent/resume`、`/api/tools/confirm`）保留并添加 `Deprecation: true` header。
+
+### 记忆证据账本
+
+记忆默认不被信任。`memory_evidence` 表将每条记忆关联到 turn、工具调用、artifact 和实验：
+
+- **草稿记忆**（tier=`working`，status=`draft`，confidence=0.35）由 `SaveMemoryTool` 创建
+- **证据去重**：置信度从每个 turn 去重后的证据重新计算
+- **合并**：需要 2+ 个不同来源 session/实验；通过 evidence_id 子集检查实现幂等
+- **上下文注入**：archived/superseded 记忆被排除；CJK 感知排序优先匹配当前用户消息的记忆
+
+### Research 证据链
+
+Research runtime 在服务端验证所有证据：
+
+- 客户端提供的 `success`/`score`/`metrics` **从不被信任** — 只验证 `evidenceRefs`（callIds/artifactIds） against DB
+- 跨 run 的 node dispatch 被拒绝（run-A 的 node 不能在 run-B 中 dispatch）
+- **Best-practice 提升**需要 2+ 个独立验证实验（不同 callIds，`completed` 状态）
+- 无证据的 dispatch 将 node 状态设为 `pending_evidence`（不提升记忆）
+- Research 冲突（相同路线，不同结果）记录 `research_conflict` 记忆
+
+### 前端 Agent Transport
+
+统一的 `agentTransport.ts` 提供四个操作：
+
+- `createAgentTurn` — POST 创建新 turn
+- `streamAgentTurn` — SSE 订阅，基于 sequence 去重和重试
+- `resolveTurnConfirmation` — POST 批准/拒绝工具确认
+- `cancelAgentTurn` — POST 取消活跃 turn
+
+Zustand `agentSessionStore` 跟踪 `activeTurnId` / `lastEventSequence` 用于事件排序。`dispatchEvent.ts` 将事件类型映射到 store 变更（工具调用、artifact、确认、workflow patch、记忆写入）。
+
+### Schema Migration
+
+事务化、编号的 migration，支持备份/回滚：
+
+1. `agent_turns` + `tool_calls` 状态机表
+2. 记忆字段标准化 + `memory_evidence` 表
+3. 单活跃 turn 约束 + 事件 sequence 唯一性
 
 ## 中文
 
@@ -162,6 +340,8 @@ npm run dev            # macOS/Linux: renderer + Electron desktop shell
 npm run build          # TypeScript + Vite production build
 npm run doctor         # macOS/Linux: environment check and build
 npm run doctor:win     # Windows: environment check and build
+make test              # 运行全部测试（backend pytest + compileall + frontend vitest + build）
+make pycheck           # Python 编译检查（compileall）
 ```
 
 ### 配置
@@ -175,6 +355,7 @@ MATGEN_BACKEND_PORT=8000
 MATGEN_URANIA_COMMAND=/absolute/path/to/urania
 MATGEN_URANIA_EXTENSION=/absolute/path/to/urania-tools.js
 MATGEN_RASPA3_COMMAND=/absolute/path/to/raspa3
+MATGEN_AGENT_RUNTIME=auto          # auto|pi|urania|llm|mock
 MATGEN_DEFAULT_PROVIDER=
 MATGEN_DEFAULT_MODEL=
 ```
@@ -247,6 +428,7 @@ MATGEN_BACKEND_PORT=8000
 MATGEN_URANIA_COMMAND=/absolute/path/to/urania
 MATGEN_URANIA_EXTENSION=/absolute/path/to/urania-tools.js
 MATGEN_RASPA3_COMMAND=/absolute/path/to/raspa3
+MATGEN_AGENT_RUNTIME=auto          # auto|pi|urania|llm|mock
 MATGEN_DEFAULT_PROVIDER=
 MATGEN_DEFAULT_MODEL=
 ```
@@ -319,6 +501,7 @@ MATGEN_BACKEND_PORT=8000
 MATGEN_URANIA_COMMAND=/absolute/path/to/urania
 MATGEN_URANIA_EXTENSION=/absolute/path/to/urania-tools.js
 MATGEN_RASPA3_COMMAND=/absolute/path/to/raspa3
+MATGEN_AGENT_RUNTIME=auto          # auto|pi|urania|llm|mock
 MATGEN_DEFAULT_PROVIDER=
 MATGEN_DEFAULT_MODEL=
 ```

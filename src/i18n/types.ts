@@ -129,6 +129,7 @@ export type I18nKey =
   | 'left.runtime'
   | 'left.planner.mock'
   | 'left.planner.urania-rpc'
+  | 'left.planner.runtime-rpc'
   | 'left.planner.llm'
   | 'left.model'
   | 'left.context'

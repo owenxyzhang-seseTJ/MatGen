@@ -96,7 +96,7 @@ export interface ToolCallInfo {
 }
 
 export type ToolCallStatus = 'pending' | 'preparing' | 'waiting_confirmation' | 'running' | 'completed' | 'failed' | 'rejected';
-export type RiskLevel = 'safe' | 'medium' | 'high';
+export type RiskLevel = 'safe' | 'medium' | 'high' | 'unknown';
 
 // ─── Workflow ───
 
@@ -271,12 +271,14 @@ export interface ConfirmationItem {
   callId: string;
   toolName: string;
   description: string;
-  riskLevel: 'medium' | 'high';
+  riskLevel: 'medium' | 'high' | 'unknown';
   params: Record<string, unknown>;
   timestamp: number;
   timeoutSec?: number;
   resolvedAt?: number;
   decision?: 'approved' | 'rejected';
+  sessionId?: string;
+  turnId?: string;
 }
 
 // ─── Urania Runtime ───
@@ -392,7 +394,7 @@ export interface ConfirmationEvent {
   callId: string;
   toolName: string;
   description: string;
-  riskLevel: 'medium' | 'high';
+  riskLevel: 'medium' | 'high' | 'unknown';
   params: Record<string, unknown>;
   timeoutSec?: number;
 }
@@ -432,6 +434,16 @@ export type UraniaFrontendEvent =
   | { type: 'subagent-result'; payload: { callId: string; subagentName: string; status: 'completed' | 'failed'; result?: Record<string, unknown>; error?: string; durationMs?: number } }
   | { type: 'error'; payload: { code: string; message: string } };
 
+export interface AgentEventEnvelope {
+  eventId?: string;
+  sessionId: string;
+  turnId: string;
+  sequence: number;
+  type: string;
+  payload: Record<string, unknown>;
+  createdAt?: number;
+}
+
 export interface UraniaAPI {
   file: {
     openDialog: (options: ElectronOpenDialogOptions) => Promise<string | null>;
@@ -447,9 +459,7 @@ export interface UraniaAPI {
   };
   urania: {
     syncModels: (providers: Record<string, unknown>, modelsPath?: string) => Promise<void>;
-    run: (request: UraniaRunRequest) => Promise<void>;
     onEvent: (cb: (event: UraniaFrontendEvent) => void) => () => void;
-    sendConfirmation: (callId: string, action: 'approved' | 'rejected') => Promise<Record<string, unknown> | boolean>;
   };
   events: {
     onEvent: (cb: (event: Record<string, unknown>) => void) => () => void;

@@ -378,12 +378,36 @@ class UraniaPlanner:
     ) -> AsyncGenerator[PlannerEvent, None]:
         raise NotImplementedError
 
+    async def continue_after_tools(
+        self,
+        session_id: str,
+        user_message: str,
+        context: dict,
+        tool_results: list[dict],
+    ) -> AsyncGenerator[PlannerEvent, None]:
+        """Continue planning from persisted tool observations.
+
+        Runtime-specific planners may override this. The default is stateless
+        and reconstructs the continuation prompt, which also works after a
+        backend restart or confirmation pause.
+        """
+        continuation = (
+            user_message
+            + '\n\nContinue the same task using these backend tool observations. '
+              'Call another tool only when needed; otherwise provide the final answer.\n'
+            + json.dumps(tool_results, ensure_ascii=False)
+        )
+        async for event in self.plan(session_id, continuation, context):
+            yield event
+
 
 @dataclass
 class UraniaRuntimeConfig:
-    """Runtime config for Urania planner."""
+    """Brand-neutral runtime config for Pi/Urania/LLM planners."""
 
     runtime: str = 'real'
+    kind: str = 'llm'
+    source: str = 'llm'
     command: str = ''
     models_path: str = ''
     timeout_seconds: float = 180.0
@@ -394,24 +418,48 @@ class UraniaRuntimeConfig:
 
     @classmethod
     def from_env(cls) -> 'UraniaRuntimeConfig':
-        cmd = os.getenv('MATGEN_URANIA_COMMAND') or os.getenv('LEGACY_MATGEN_URANIA_RPC_COMMAND') or _discover_runtime_command()
+        requested = (os.getenv('MATGEN_AGENT_RUNTIME') or os.getenv('MATGEN_URANIA_RUNTIME')
+                     or os.getenv('TCLAW_PI_RUNTIME') or 'auto').lower()
+        explicit_command = (
+            os.getenv('MATGEN_AGENT_COMMAND') or os.getenv('MATGEN_URANIA_COMMAND')
+            or os.getenv('TCLAW_PI_COMMAND') or os.getenv('LEGACY_MATGEN_URANIA_RPC_COMMAND')
+            or os.getenv('MATCLAW_PI_RPC_COMMAND') or ''
+        )
+        discovered = _discover_runtime_candidate()
+        cmd = '' if requested in {'llm', 'mock'} else (explicit_command or discovered['command'])
+        kind = requested if requested in {'pi', 'urania', 'llm', 'mock'} else _runtime_kind(cmd)
+        source = 'llm' if not cmd else ('explicit' if explicit_command else discovered['source'])
         return cls(
-            runtime=os.getenv('MATGEN_URANIA_RUNTIME', 'real').lower(),
+            runtime='mock' if requested == 'mock' else 'real',
+            kind=kind,
+            source=source,
             command=cmd,
-            models_path=os.getenv('MATGEN_URANIA_MODELS_FILE')
+            models_path=os.getenv('MATGEN_AGENT_MODELS_FILE')
+            or os.getenv('MATGEN_URANIA_MODELS_FILE')
+            or os.getenv('TCLAW_PI_MODELS_FILE')
             or os.getenv('LEGACY_MATGEN_URANIA_MODELS_FILE')
-            or str(Path.home() / '.urania' / 'agent' / 'models.json'),
-            timeout_seconds=float(os.getenv('MATGEN_URANIA_TIMEOUT_SECONDS', '180')),
-            default_provider=os.getenv('MATGEN_DEFAULT_PROVIDER', ''),
-            default_model=os.getenv('MATGEN_DEFAULT_MODEL', ''),
-            max_memory_mb=int(os.getenv('MATGEN_URANIA_MAX_MEMORY_MB', '2048')),
-            max_cpu_seconds=int(os.getenv('MATGEN_URANIA_MAX_CPU_SECONDS', '60')),
+            or os.getenv('MATCLAW_PI_MODELS_FILE')
+            or str(Path.home() / ('.pi' if kind == 'pi' else '.urania') / 'agent' / 'models.json'),
+            timeout_seconds=float(os.getenv('MATGEN_AGENT_TIMEOUT_SECONDS') or os.getenv('MATGEN_URANIA_TIMEOUT_SECONDS') or os.getenv('TCLAW_PI_TIMEOUT_SECONDS') or '180'),
+            default_provider=os.getenv('MATGEN_DEFAULT_PROVIDER') or os.getenv('TCLAW_DEFAULT_PROVIDER', ''),
+            default_model=os.getenv('MATGEN_DEFAULT_MODEL') or os.getenv('TCLAW_DEFAULT_MODEL', ''),
+            max_memory_mb=int(os.getenv('MATGEN_AGENT_MAX_MEMORY_MB') or os.getenv('MATGEN_URANIA_MAX_MEMORY_MB') or os.getenv('TCLAW_PI_MAX_MEMORY_MB') or '2048'),
+            max_cpu_seconds=int(os.getenv('MATGEN_AGENT_MAX_CPU_SECONDS') or os.getenv('MATGEN_URANIA_MAX_CPU_SECONDS') or os.getenv('TCLAW_PI_MAX_CPU_SECONDS') or '60'),
         )
 
 
-def _discover_runtime_command() -> str:
-    """Find the bundled Urania-compatible runtime when env vars are absent."""
+def _runtime_kind(command: str) -> str:
+    lowered = str(command or '').lower()
+    return 'pi' if '/pi/' in lowered or Path(lowered).name.startswith('pi') else 'urania' if command else 'llm'
+
+
+def _discover_runtime_candidate() -> dict:
+    """Find one Pi-compatible runtime without packaging duplicate binaries."""
     names = (
+        ('vendor', 'pi', 'pi'),
+        ('vendor', 'pi', 'bin', 'pi'),
+        ('pi', 'pi'),
+        ('pi', 'bin', 'pi'),
         ('vendor', 'urania', 'urania'),
         ('vendor', 'urania', 'bin', 'urania'),
         ('vendor', 'urania', 'urania-darwin-arm64'),
@@ -425,18 +473,33 @@ def _discover_runtime_command() -> str:
         for parts in names:
             candidate = root.joinpath(*parts)
             if candidate.exists() and os.access(candidate, os.X_OK):
-                return str(candidate)
-    found = shutil.which('urania')
-    return found or ''
+                return {'command': str(candidate), 'source': 'bundled', 'kind': _runtime_kind(str(candidate))}
+    for name in ('pi', 'urania'):
+        found = shutil.which(name)
+        if found:
+            return {'command': found, 'source': 'system', 'kind': name}
+    return {'command': '', 'source': 'llm', 'kind': 'llm'}
+
+
+def _discover_runtime_command() -> str:
+    return str(_discover_runtime_candidate()['command'])
 
 
 def _discover_extension_path() -> str:
-    """Find urania-tools extension in dev and packaged app layouts."""
+    """Find the MatGen/Pi/Urania tool proxy in dev and packaged layouts."""
+    explicit = os.getenv('MATGEN_AGENT_EXTENSION') or os.getenv('MATGEN_URANIA_EXTENSION') or os.getenv('TCLAW_PI_EXTENSION')
+    if explicit and Path(explicit).exists():
+        return explicit
     for root in Path(__file__).resolve().parents:
-        for filename in ('urania-tools.js', 'urania-tools.ts'):
-            candidate = root / 'urania-extensions' / filename
-            if candidate.exists():
-                return str(candidate)
+        for directory, filenames in (
+            ('matgen-extensions', ('matgen-tools.js', 'matgen-tools.ts')),
+            ('pi-extensions', ('tclaw-tools.js', 'tclaw-tools.ts')),
+            ('urania-extensions', ('urania-tools.js', 'urania-tools.ts')),
+        ):
+            for filename in filenames:
+                candidate = root / directory / filename
+                if candidate.exists():
+                    return str(candidate)
     return ''
 
 
@@ -724,10 +787,9 @@ class LLMPlanner(UraniaPlanner):
             yield SessionDoneEvent(session_id, 'Urania session failed')
             return
 
-        # Summarization is a terminal text-only pass. Do not expose tools here:
-        # additional tool calls after the first execution pass can reopen the
-        # loop and duplicate assistant output.
-        tools_list = []
+        # Planning receives the backend-owned tool schemas. Terminal-only
+        # summarization remains implemented by summarize_tool_results().
+        tools_list = list(context.get('tools') or [])
         structure = context.get('structure') or {}
         locale = context.get('locale', 'en-US')
         # Sender options
@@ -1241,7 +1303,7 @@ class UraniaRpcPlanner(UraniaPlanner):
             '--provider', str(provider),
             '--model', str(model),
         ]
-        extension = os.getenv('MATGEN_URANIA_EXTENSION') or _discover_extension_path()
+        extension = _discover_extension_path()
         if extension and Path(extension).exists():
             pi_args.extend(['--extension', extension])
         
@@ -1262,12 +1324,18 @@ class UraniaRpcPlanner(UraniaPlanner):
         models_path = Path(self.config.models_path).expanduser()
         if models_path.name == 'models.json':
             env.setdefault('PI_CODING_AGENT_DIR', str(models_path.parent))
-        env.setdefault('MATGEN_BACKEND_URL', 'http://127.0.0.1:8000')
+        backend_url = os.getenv('MATGEN_BACKEND_URL') or os.getenv('TCLAW_BACKEND_URL') or 'http://127.0.0.1:8000'
+        env.setdefault('MATGEN_BACKEND_URL', backend_url)
+        env.setdefault('TCLAW_BACKEND_URL', backend_url)
         env['MATGEN_SESSION_ID'] = session_id
+        env['TCLAW_SESSION_ID'] = session_id
         env['MATGEN_PROJECT_ID'] = str(context.get('projectId') or context.get('project_id') or 'default')
+        env['TCLAW_PROJECT_ID'] = env['MATGEN_PROJECT_ID']
         if context.get('structureId') or context.get('structure_id'):
             env['MATGEN_STRUCTURE_ID'] = str(context.get('structureId') or context.get('structure_id'))
+            env['TCLAW_STRUCTURE_ID'] = env['MATGEN_STRUCTURE_ID']
         env['MATGEN_LOCALE'] = str(context.get('locale') or 'en-US')
+        env['TCLAW_LOCALE'] = env['MATGEN_LOCALE']
         return env
 
     def _resolve_urania_model(self, context: dict) -> tuple[str, str]:

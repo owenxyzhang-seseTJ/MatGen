@@ -39,6 +39,8 @@ interface AgentSessionState {
   // Session identity
   sessionId: string | null;
   isActive: boolean;
+  activeTurnId: string | null;
+  lastEventSequence: number;
 
   // Multi-conversation support
   sessions: SessionSummary[];
@@ -78,6 +80,8 @@ interface AgentSessionState {
 
   // ─── Conversation actions ───
   startSession: (sessionId: string) => void;
+  setActiveTurn: (turnId: string | null, sequence?: number) => void;
+  advanceEventSequence: (turnId: string, sequence: number) => boolean;
   loadSession: (
     sessionId: string,
     messages: AgentMessage[],
@@ -138,6 +142,8 @@ function normaliseSession(raw: Record<string, unknown>): SessionSummary {
 export const useAgentSessionStore = create<AgentSessionState>((set, get) => ({
   sessionId: null,
   isActive: false,
+  activeTurnId: null,
+  lastEventSequence: 0,
 
   sessions: [],
   sessionsLoading: false,
@@ -215,6 +221,8 @@ export const useAgentSessionStore = create<AgentSessionState>((set, get) => ({
         streamingText: '',
         streamingReasoningId: null,
         streamingReasoningText: '',
+        activeTurnId: null,
+        lastEventSequence: 0,
       }));
       return sessionId;
     } catch {
@@ -245,6 +253,8 @@ export const useAgentSessionStore = create<AgentSessionState>((set, get) => ({
         streamingText: '',
         streamingReasoningId: null,
         streamingReasoningText: '',
+        activeTurnId: null,
+        lastEventSequence: 0,
       }));
       return fallbackId;
     }
@@ -261,6 +271,8 @@ export const useAgentSessionStore = create<AgentSessionState>((set, get) => ({
       streamingText: '',
       streamingReasoningId: null,
       streamingReasoningText: '',
+      activeTurnId: null,
+      lastEventSequence: 0,
       toolCalls: {},
       workflowSteps: [],
       loopState: null,
@@ -312,6 +324,16 @@ export const useAgentSessionStore = create<AgentSessionState>((set, get) => ({
       isActive: true,
     }),
 
+  setActiveTurn: (activeTurnId, sequence = 0) =>
+    set({ activeTurnId, lastEventSequence: sequence, isActive: Boolean(activeTurnId) }),
+
+  advanceEventSequence: (turnId, sequence) => {
+    const state = get();
+    if (state.activeTurnId !== turnId || sequence <= state.lastEventSequence) return false;
+    set({ lastEventSequence: sequence });
+    return true;
+  },
+
   loadSession: (sessionId, messages, extras) =>
     set({
       sessionId,
@@ -325,6 +347,8 @@ export const useAgentSessionStore = create<AgentSessionState>((set, get) => ({
       confirmations: [],
       artifacts: extras?.artifacts || [],
       memoryWrites: [],
+      activeTurnId: null,
+      lastEventSequence: 0,
     }),
 
   endSession: () =>
@@ -418,9 +442,14 @@ export const useAgentSessionStore = create<AgentSessionState>((set, get) => ({
     set({ loopState: { ...loopState, updatedAt: Date.now() } }),
 
   addConfirmation: (item) =>
-    set((state) => ({
-      confirmations: [...state.confirmations, item],
-    })),
+    set((state) => {
+      const existing = state.confirmations.find((confirmation) => confirmation.callId === item.callId);
+      return {
+        confirmations: existing
+          ? state.confirmations.map((confirmation) => confirmation.callId === item.callId ? { ...confirmation, ...item } : confirmation)
+          : [...state.confirmations, item],
+      };
+    }),
 
   resolveConfirmation: (callId, decision) =>
     set((state) => ({
@@ -475,5 +504,7 @@ export const useAgentSessionStore = create<AgentSessionState>((set, get) => ({
       streamingText: '',
       streamingReasoningId: null,
       streamingReasoningText: '',
+      activeTurnId: null,
+      lastEventSequence: 0,
     }),
 }));

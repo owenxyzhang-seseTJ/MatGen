@@ -9,8 +9,10 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import AsyncGenerator, Optional
 
@@ -34,8 +36,7 @@ from .urania_planner import (
     ToolResultEvent,
     WorkflowPatchEvent,
 )
-from .serializers import frontend_structure, frontend_project
-from ..observability.helpers import compute_retry_metadata
+from .serializers import frontend_structure
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +106,18 @@ def _stable_tool_signature(tool_name: str, params: dict) -> str:
 
 # ─── Tool Policy Pipeline (Confirmation Cache) ───────────────────
 
+
+@dataclass
+class LoopResult:
+    """Result of a plan-act-observe loop execution."""
+    assistant_text: str = ''
+    tool_results: list[dict] = field(default_factory=list)
+    pending_confirmation: bool = False
+    session_done_seen: bool = False
+    terminal_failure: bool = False
+    tool_call_count: int = 0
+
+
 class ToolPolicyPipeline:
     """Cache recently-approved tool calls to reduce redundant confirmations.
 
@@ -155,15 +168,15 @@ class AgentHarness:
 
     def __init__(self, tool_registry: ToolRegistry, data_dir: Path, tracer=None):
         self._cancel_flags: dict[str, bool] = {}
+        self._session_turns: dict[str, str] = {}
         self.tool_registry = tool_registry
         self.data_dir = Path(data_dir)
-        self.pending_calls: dict[str, dict] = {}
-        self._pending_lock = asyncio.Lock()
         self.context_builder = AgentContextBuilder(self.data_dir)
         self.tool_policy = ToolPolicyPipeline()
-        self._tool_retry_count = int(os.getenv('MATGEN_TOOL_RETRY_COUNT', '2'))
-        self._tool_timeout_sec = int(os.getenv('MATGEN_TOOL_TIMEOUT_SECONDS', '600'))
+        self._tool_retry_count = max(1, int(os.getenv('MATGEN_TOOL_RETRY_COUNT', '2')))
+        self._tool_timeout_sec = max(1, int(os.getenv('MATGEN_TOOL_TIMEOUT_SECONDS', '600')))
         self.tracer = tracer or None
+        self._last_loop_result: LoopResult | None = None
 
     def session_workspace(self, project_id: str, session_id: str) -> Path:
         root = self.data_dir / 'projects' / self._safe(project_id) / 'sessions' / self._safe(session_id)
@@ -206,17 +219,27 @@ class AgentHarness:
         params: dict,
         context: dict,
         bypass_confirmation: bool = False,
+        confirmed_call: bool = False,
     ) -> AsyncGenerator[PlannerEvent, None]:
         tool = self.tool_registry.get(tool_name)
         if not tool:
             event = ToolResultEvent(call_id, tool_name, 'failed', error=f'Unknown tool: {tool_name}')
+            with get_db() as db:
+                db.execute_tool_result(
+                    call_id, tool_name, self.persistable_tool_params(params or {}), None, 'failed', 0,
+                    session_id=session_id, error=event.error,
+                    turn_id=str(context.get('turnId') or context.get('turn_id') or ''),
+                    project_id=str(context.get('projectId') or context.get('project_id') or ''),
+                )
             self.log_agent_event(session_id, event)
             yield event
             return
 
         enriched_params = self.enrich_params(session_id, params, context)
         loop_counts = context.setdefault('_toolLoopCounts', {})
-        persisted_params = self.persistable_tool_params(enriched_params)
+        # Persist only the model-authored invocation. Execution context and
+        # runtime references are rehydrated for every attempt.
+        persisted_params = self.persistable_tool_params(params or {})
         signature = self.loop_signature(tool_name, enriched_params)
         count = int(loop_counts.get(signature) or 0) + 1
         loop_counts[signature] = count
@@ -243,17 +266,36 @@ class AgentHarness:
                         tool_name, risk_info.risk_level, risk_info.requires_confirmation, risk_info.description)
         except Exception as risk_exc:
             logger.warning('Risk assessment failed for tool %s: %s', tool_name, risk_exc)
-            risk_info = RiskInfo(risk_level='unknown', requires_confirmation=False, description='Risk assessment unavailable')
+            risk_info = RiskInfo(risk_level='unknown', requires_confirmation=True, description='Risk assessment unavailable; explicit approval required')
+        # High autonomy may bypass medium confirmations, never high/unknown.
+        bypass_confirmation = bool(
+            bypass_confirmation and risk_info.risk_level not in {'high', 'unknown'}
+        )
+        if confirmed_call:
+            risk_info = RiskInfo(
+                risk_level=risk_info.risk_level,
+                requires_confirmation=False,
+                description=risk_info.description,
+            )
         # ── Tool Policy Pipeline: skip confirmation for recently-approved calls ──
         if risk_info.requires_confirmation and not bypass_confirmation and risk_info.risk_level != 'high' and self.tool_policy.check(tool_name, persisted_params, session_id):
             logger.info('Skipping confirmation for %s (recently approved in session %s)', tool_name, session_id)
             risk_info = RiskInfo(risk_level=risk_info.risk_level, requires_confirmation=False, description=risk_info.description)
         if risk_info.requires_confirmation and not bypass_confirmation:
             public_params = self.public_params(enriched_params)
+            pending_params = {
+                **(params or {}),
+                'project_id': context.get('projectId') or context.get('project_id') or 'default',
+                'session_id': session_id,
+                'structure_id': (
+                    context.get('structureId') or context.get('structure_id')
+                    or (params or {}).get('structureId') or (params or {}).get('structure_id')
+                ),
+            }
             await self.save_pending_call(
                 call_id=call_id,
                 tool_name=tool_name,
-                params=enriched_params,
+                params=pending_params,
                 session_id=session_id,
                 risk_level=risk_info.risk_level,
                 description=risk_info.description,
@@ -351,6 +393,9 @@ class AgentHarness:
                     session_id=session_id,
                     risk_level=risk_info.risk_level,
                     artifact=result.artifact,
+                    turn_id=str(context.get('turnId') or context.get('turn_id') or ''),
+                    project_id=str(context.get('projectId') or context.get('project_id') or ''),
+                    attempt_count=attempt,
                 )
             self.log_agent_event(session_id, event)
             yield event
@@ -367,6 +412,9 @@ class AgentHarness:
                     session_id=session_id,
                     risk_level=risk_info.risk_level,
                     error=str(exc),
+                    turn_id=str(context.get('turnId') or context.get('turn_id') or ''),
+                    project_id=str(context.get('projectId') or context.get('project_id') or ''),
+                    attempt_count=attempt if 'attempt' in locals() else 1,
                 )
             # ── Observability: end tool span with error ──
             _obs_trace_ref = context.get('_obsTrace')
@@ -421,99 +469,313 @@ class AgentHarness:
             }
         return {'success': False, 'status': 'failed', 'error': f'No result from tool {tool_name}'}
 
-    async def confirm_tool(self, call_id: str, action: str) -> dict:
+    async def confirm_tool(
+        self, call_id: str, action: str,
+        expected_session_id: str | None = None,
+        expected_turn_id: str | None = None,
+    ) -> dict:
         action = {'approved': 'approve', 'rejected': 'reject'}.get(action, action)
         if action not in ('approve', 'reject'):
             raise ValueError('Need action approve/reject')
+        with get_db() as db:
+            pending = db.get_tool_call_by_call_id(call_id)
+            if not pending:
+                return {'status': 'failed', 'callId': call_id, 'error': 'Pending confirmation not found'}
+            session_id = str(pending.get('session_id') or '')
+            if expected_session_id and session_id != expected_session_id:
+                raise PermissionError('confirmation_session_mismatch')
+            if expected_turn_id and str(pending.get('turn_id') or '') != expected_turn_id:
+                raise PermissionError('confirmation_turn_mismatch')
+            claimed = db.resolve_tool_confirmation(call_id, session_id, action)
+
+        tool_name = str(claimed.get('tool_name') or 'unknown')
+        params = claimed.get('params') or {}
+        turn_id = str(claimed.get('turn_id') or '')
+        project_id = str(claimed.get('project_id') or 'default')
+        if session_id and turn_id:
+            self._session_turns[session_id] = turn_id
         if action == 'reject':
-            pending = await self.pop_pending_call(call_id)
-            tool_name = (pending or {}).get('tool_name') or 'unknown'
-            params = (pending or {}).get('params') or {}
-            session_id = (pending or {}).get('session_id')
-            persisted_params = self.persistable_tool_params(params)
-            with get_db() as db:
-                db.execute_tool_result(call_id, tool_name, persisted_params, None, 'rejected', 0, session_id=session_id, requires_confirmation=True)
+            event = ToolResultEvent(call_id, tool_name, 'rejected', error='Rejected by user')
+            self.log_agent_event(session_id, event)
             return {
-                'status': 'rejected',
-                'call_id': call_id,
-                'callId': call_id,
-                'tool_name': tool_name,
-                'toolName': tool_name,
-                'session_id': session_id,
-                'sessionId': session_id,
-                'resumeRequired': False,
+                'status': 'rejected', 'call_id': call_id, 'callId': call_id,
+                'tool_name': tool_name, 'toolName': tool_name,
+                'session_id': session_id, 'sessionId': session_id,
+                'turnId': turn_id, 'resumeRequired': False,
             }
 
-        pending = await self.pop_pending_call(call_id)
-        if not pending:
-            logger.warning('confirm_tool: pending call not found in memory/DB for call_id=%s, attempting tool_calls table recovery', call_id)
-            with get_db() as db:
-                recovered = db.get_tool_call_by_call_id(call_id)
-            if recovered:
-                pending = {
-                    'call_id': recovered.get('call_id'),
-                    'tool_name': recovered.get('tool_name'),
-                    'params': recovered.get('params') or {},
-                    'session_id': recovered.get('session_id'),
-                }
-                logger.info('confirm_tool: recovered pending call from tool_calls table: tool=%s', pending['tool_name'])
+        context = {
+            'projectId': project_id,
+            'structureId': params.get('structure_id') or params.get('structureId'),
+            'turnId': turn_id,
+        }
+        result_event = None
+        async for event in self.execute_tool_events(
+            session_id=session_id,
+            tool_name=tool_name,
+            call_id=call_id,
+            params=params,
+            context=context,
+            confirmed_call=True,
+        ):
+            if isinstance(event, ToolResultEvent):
+                result_event = event
+        if result_event is None:
+            return {
+                'status': 'failed', 'callId': call_id, 'toolName': tool_name,
+                'sessionId': session_id, 'turnId': turn_id,
+                'resumeRequired': True, 'error': 'Confirmed tool produced no result',
+            }
+        if result_event.status == 'completed' and session_id:
+            self.tool_policy.approve(tool_name, params, session_id)
+        return {
+            'status': result_event.status,
+            'call_id': call_id, 'callId': call_id,
+            'tool_name': tool_name, 'toolName': tool_name,
+            'result': result_event.result, 'artifact': result_event.artifact,
+            'duration_ms': result_event.duration_ms, 'durationMs': result_event.duration_ms,
+            'session_id': session_id, 'sessionId': session_id, 'turnId': turn_id,
+            'resumeRequired': bool(session_id), 'error': result_event.error,
+        }
+
+    async def _run_loop(
+        self,
+        *,
+        session_id: str,
+        turn_id: str,
+        project_id: str,
+        user_message: str,
+        context: dict,
+        planner: UraniaPlanner,
+        workspace: Path,
+        workflow_state: dict,
+        initial_observations: list[dict],
+        loop_budget: dict,
+        start_tool_call_count: int = 0,
+        initial_planner_call: str = 'plan',
+    ) -> AsyncGenerator[str, None]:
+        """Shared plan-act-observe loop used by run_session and resume_after_confirmation."""
+        max_tool_calls = max(1, int(loop_budget.get('maxToolCallsPerTurn') or 5))
+        tool_call_count = start_tool_call_count
+        tool_results = list(initial_observations)
+        assistant_text = ''
+        current_msg_id = None
+        message_content = ''
+        session_done_seen = False
+        pending_confirmation = False
+        terminal_failure = False
+        auto_approve = context.get('autonomyLevel') == 'high'
+
+        phase = 'continue' if initial_planner_call == 'continue_after_tools' else 'plan'
+        plan_loop_event = LoopPatchEvent(
+            session_id, phase, iteration=tool_call_count,
+            budget=loop_budget, detail='Planning next action',
+        )
+        self.log_agent_event(session_id, plan_loop_event)
+        yield plan_loop_event.to_sse()
+
+        async def emit_event(event: PlannerEvent, collected_tool_results: list[dict]):
+            nonlocal current_msg_id, message_content, assistant_text, session_done_seen, pending_confirmation, tool_call_count, terminal_failure
+            if isinstance(event, ToolCallEvent):
+                if auto_approve and getattr(event, 'requires_confirmation', False):
+                    logger.info('Auto-approving tool %s (high autonomy)', event.tool_name)
+                if getattr(event, 'already_executed', False):
+                    self.log_agent_event(session_id, event)
+                    yield event.to_sse()
+                    return
+                if tool_call_count >= max_tool_calls:
+                    budget_event = ErrorEvent(
+                        f'Tool-call budget exhausted ({max_tool_calls} per turn).',
+                        code='AGENT_TOOL_BUDGET_EXHAUSTED',
+                    )
+                    self.log_agent_event(session_id, budget_event)
+                    yield budget_event.to_sse()
+                    return
+                tool_call_count += 1
+                act_event = LoopPatchEvent(
+                    session_id,
+                    'act',
+                    iteration=len(collected_tool_results) + 1,
+                    budget=loop_budget,
+                    pending_action=event.tool_name,
+                    detail=f'Preparing {event.tool_name}',
+                )
+                self.log_agent_event(session_id, act_event)
+                yield act_event.to_sse()
+                async for tool_event in self.execute_tool_events(
+                    session_id=session_id,
+                    tool_name=event.tool_name,
+                    call_id=event.call_id,
+                    params=event.params,
+                    context=context,
+                    bypass_confirmation=auto_approve,
+                ):
+                    if isinstance(tool_event, ToolResultEvent):
+                        collected_tool_results.append({
+                            'call_id': tool_event.call_id,
+                            'tool_name': tool_event.tool_name,
+                            'status': tool_event.status,
+                            'result': self.budget_tool_output(tool_event, session_id, workspace),
+                            'error': tool_event.error,
+                            'artifact': tool_event.artifact,
+                        })
+                        self.merge_tool_result_into_state(workflow_state, tool_event)
+                        # Save checkpoint after each tool call
+                        try:
+                            with get_db() as db:
+                                # Strip volatile/large fields from checkpoint context to avoid DB bloat
+                                _checkpoint_ctx = {
+                                    k: v for k, v in context.items()
+                                    if k not in ('tools', 'systemPrompt', '_obsTrace', 'workflowState')
+                                }
+                                db.save_checkpoint(
+                                    session_id, project_id,
+                                    step=len(collected_tool_results),
+                                    state=workflow_state,
+                                    context=_checkpoint_ctx,
+                                    summary=f"{tool_event.tool_name}: {tool_event.status}",
+                                )
+                        except Exception as exc:
+                            logger.warning('Checkpoint save failed: %s', exc)
+                    elif isinstance(tool_event, ConfirmationRequiredEvent):
+                        pending_confirmation = True
+                    if self._cancel_flags.get(session_id):
+                        yield ErrorEvent('Session cancelled by user', code='USER_CANCELLED').to_sse()
+                        return
+                    yield tool_event.to_sse()
+                    if isinstance(tool_event, ToolResultEvent):
+                        observe_event = LoopPatchEvent(
+                            session_id,
+                            'observe',
+                            iteration=len(collected_tool_results),
+                            budget=loop_budget,
+                            pending_action=tool_event.tool_name,
+                            detail=f'{tool_event.tool_name}: {tool_event.status}',
+                        )
+                        self.log_agent_event(session_id, observe_event)
+                        yield observe_event.to_sse()
+                    elif isinstance(tool_event, ConfirmationRequiredEvent):
+                        pause_event = LoopPatchEvent(
+                            session_id,
+                            'pause',
+                            iteration=len(collected_tool_results),
+                            budget=loop_budget,
+                            pending_action=tool_event.tool_name,
+                            stop_reason='waiting_confirmation',
+                            detail=tool_event.description,
+                        )
+                        self.log_agent_event(session_id, pause_event)
+                        yield pause_event.to_sse()
+                return
+
+            if isinstance(event, TextDeltaEvent):
+                if current_msg_id is None:
+                    current_msg_id = event.message_id
+                message_content += event.text
+                assistant_text += event.text
+            elif isinstance(event, TextDoneEvent):
+                with get_db() as db:
+                    db.save_message(session_id, event.message_id, 'assistant', message_content)
+                current_msg_id = None
+                message_content = ''
+            elif isinstance(event, ToolResultEvent):
+                if not getattr(event, 'already_persisted', False):
+                    with get_db() as db:
+                        db.execute_tool_result(event.call_id, event.tool_name, {}, event.result, event.status, event.duration_ms, session_id=session_id, artifact=event.artifact, error=event.error)
+            elif isinstance(event, WorkflowPatchEvent) and event.status == 'completed':
+                with get_db() as db:
+                    db.save_workflow_event(session_id, event.step_id, event.step_name, event.status, progress=event.progress, detail=event.detail)
+            elif isinstance(event, SessionDoneEvent):
+                session_done_seen = True
+                return
+            elif isinstance(event, ErrorEvent) and event.code not in {'AGENT_LOOP_WARNING'}:
+                terminal_failure = True
+
+            self.log_agent_event(session_id, event)
+            yield event.to_sse()
+
+        if initial_planner_call == 'continue_after_tools' and hasattr(planner, 'continue_after_tools'):
+            context['systemPrompt'] = PromptBuilder.build_system_prompt(context, mode='plan')
+            planner_stream = planner.continue_after_tools(session_id, user_message, context, initial_observations)
+        elif initial_planner_call == 'plan':
+            context['systemPrompt'] = PromptBuilder.build_system_prompt(context, mode='plan')
+            planner_stream = planner.plan(session_id, user_message, context)
+        else:
+            planner_stream = None
+
+        if planner_stream is not None:
+            async for event in planner_stream:
+                async for sse in emit_event(event, tool_results):
+                    yield sse
+                if self._cancel_flags.get(session_id):
+                    yield ErrorEvent('Session cancelled by user', code='USER_CANCELLED').to_sse()
+                    return
+
+        # Bounded plan-act-observe continuation. Each round sees only the new
+        # observations and may either request another tool or finish in text.
+        observed_index = 0
+        while (
+            observed_index < len(tool_results)
+            and not session_done_seen
+            and not pending_confirmation
+        ):
+            observations = tool_results[observed_index:]
+            observed_index = len(tool_results)
+            continue_event = LoopPatchEvent(
+                session_id, 'observe', iteration=tool_call_count, budget=loop_budget,
+                detail='Continuing from backend tool observations',
+            )
+            self.log_agent_event(session_id, continue_event)
+            yield continue_event.to_sse()
+            round_results: list[dict] = []
+            if tool_call_count >= max_tool_calls and hasattr(planner, 'summarize_tool_results'):
+                context['systemPrompt'] = PromptBuilder.build_system_prompt(context, mode='summarize')
+                continuation = planner.summarize_tool_results(session_id, user_message, context, observations)
+            elif hasattr(planner, 'continue_after_tools'):
+                context['systemPrompt'] = PromptBuilder.build_system_prompt(context, mode='plan')
+                continuation = planner.continue_after_tools(session_id, user_message, context, observations)
+            elif hasattr(planner, 'summarize_tool_results'):
+                context['systemPrompt'] = PromptBuilder.build_system_prompt(context, mode='summarize')
+                continuation = planner.summarize_tool_results(session_id, user_message, context, observations)
             else:
-                return {'status': 'failed', 'call_id': call_id, 'error': 'Pending confirmation not found. The tool call may have expired or the server restarted. Please retry the operation.'}
-        tool_name = pending['tool_name']
-        params = pending.get('params') or {}
-        session_id = pending.get('session_id')
-        persisted_params = self.persistable_tool_params(params)
-        tool = self.tool_registry.get(tool_name)
-        if not tool:
-            return {'status': 'failed', 'call_id': call_id, 'tool_name': tool_name, 'error': f'Tool "{tool_name}" not found'}
+                break
+            async for next_event in continuation:
+                if tool_call_count >= max_tool_calls and isinstance(next_event, ToolCallEvent):
+                    continue
+                async for sse in emit_event(next_event, round_results):
+                    yield sse
+            tool_results.extend(round_results)
+            if not round_results:
+                break
 
-        try:
-            start = time.time()
-            result = await tool.execute(params)
-            duration_ms = int((time.time() - start) * 1000)
+        self._last_loop_result = LoopResult(
+            assistant_text=assistant_text,
+            tool_results=tool_results,
+            pending_confirmation=pending_confirmation,
+            session_done_seen=session_done_seen,
+            terminal_failure=terminal_failure,
+            tool_call_count=tool_call_count,
+        )
+
+        if message_content:
             with get_db() as db:
-                db.execute_tool_result(call_id, tool_name, persisted_params, result.data, 'completed', duration_ms, session_id=session_id, artifact=result.artifact)
-            # Cache this approval so future identical calls skip confirmation
-            if session_id:
-                self.tool_policy.approve(tool_name, persisted_params, session_id)
-            payload = {
-                'status': 'completed',
-                'call_id': call_id,
-                'callId': call_id,
-                'tool_name': tool_name,
-                'toolName': tool_name,
-                'result': result.data,
-                'artifact': result.artifact,
-                'duration_ms': duration_ms,
-                'durationMs': duration_ms,
-                'session_id': session_id,
-                'sessionId': session_id,
-                'resumeRequired': bool(session_id),
-            }
-            if session_id:
-                self.log_agent_event(session_id, ToolResultEvent(call_id, tool_name, 'completed', result=result.data, artifact=result.artifact, duration_ms=duration_ms))
-            return payload
-        except Exception as exc:
-            logger.error('Tool %s failed after approval: %s', tool_name, exc, exc_info=True)
+                db.save_message(session_id, current_msg_id or f'assistant-{uuid.uuid4()}', 'assistant', message_content)
+
+        if pending_confirmation:
             with get_db() as db:
-                db.execute_tool_result(call_id, tool_name, persisted_params, None, 'failed', 0, session_id=session_id, error=str(exc))
-            if session_id:
-                self.log_agent_event(session_id, ToolResultEvent(call_id, tool_name, 'failed', error=str(exc)))
-            return {
-                'status': 'failed',
-                'call_id': call_id,
-                'callId': call_id,
-                'tool_name': tool_name,
-                'toolName': tool_name,
-                'session_id': session_id,
-                'sessionId': session_id,
-                'resumeRequired': bool(session_id),
-                'error': str(exc),
-            }
+                db.update_agent_turn(turn_id, 'waiting_confirmation', 'waiting_confirmation')
+
+        self._cancel_flags.pop(session_id, None)
 
     async def run_session(self, session_id: str, message: str, context: dict, planner: UraniaPlanner) -> AsyncGenerator[str, None]:
         self._cancel_flags.pop(session_id, None)
         project_id = context.get('projectId') or context.get('project_id') or 'default'
+        turn_id = str(context.get('turnId') or context.get('turn_id') or f'turn-{uuid.uuid4().hex}')
+        context = {**context, 'turnId': turn_id}
+        self._session_turns[session_id] = turn_id
+        self.ensure_project_session(project_id, session_id, context.get('structureId'), context, title=message[:60])
+        with get_db() as db:
+            db.create_agent_turn(turn_id, session_id, project_id, {'message': message, 'context': self.sanitize_payload(context)})
         # Normalize autonomy_level to canonical field
         context['autonomyLevel'] = context.get('autonomyLevel') or context.get('autonomy_level') or 'medium'
 
@@ -572,6 +834,7 @@ class AgentHarness:
             'activeSkill': active_skill.name,
             'activeSkillInfo': skill_info,
             'workflowState': workflow_state,
+            'currentUserMessage': user_message,
         }
         # Store observability trace reference for downstream methods
         if _obs_trace:
@@ -608,6 +871,7 @@ class AgentHarness:
                 db.save_workflow_event(session_id, event.step_id, event.step_name, event.status, progress=event.progress, detail=event.detail)
             yield event.to_sse()
 
+        # Set tool executor for planners that support it
         if hasattr(planner, 'set_tool_executor'):
             planner.set_tool_executor(
                 lambda tool_name, params, call_id=None: self.execute_tool_collect(
@@ -619,199 +883,50 @@ class AgentHarness:
                 )
             )
 
-        message_content = ''
-        assistant_accumulated_text = ''
-        current_msg_id = None
-        tool_results: list[dict] = []
-        session_done_seen = False
-        pending_confirmation_seen = False
-        deferred_session_done: SessionDoneEvent | None = None
-        deferred_done_loop_event: LoopPatchEvent | None = None
         loop_budget = context.get('budget') or {
             'maxResearchCycles': 3,
             'maxHypothesesPerCycle': 3,
             'maxToolCallsPerTurn': 5,
         }
 
-        plan_loop_event = LoopPatchEvent(
-            session_id,
-            'plan',
-            iteration=0,
-            budget=loop_budget,
-            detail='Planning next action',
-        )
-        self.log_agent_event(session_id, plan_loop_event)
-        yield plan_loop_event.to_sse()
+        async for sse in self._run_loop(
+            session_id=session_id,
+            turn_id=turn_id,
+            project_id=project_id,
+            user_message=user_message,
+            context=context,
+            planner=planner,
+            workspace=workspace,
+            workflow_state=workflow_state,
+            initial_observations=[],
+            loop_budget=loop_budget,
+            start_tool_call_count=0,
+            initial_planner_call='plan',
+        ):
+            yield sse
 
-        async def emit_event(event: PlannerEvent, collected_tool_results: list[dict]):
-            nonlocal current_msg_id, message_content, assistant_accumulated_text, session_done_seen, pending_confirmation_seen, deferred_session_done
-            # High autonomy level: skip confirmations for all tool calls
-            auto_approve = context.get('autonomyLevel') == 'high'
-            if isinstance(event, ToolCallEvent):
-                if auto_approve and getattr(event, 'requires_confirmation', False):
-                    logger.info('Auto-approving tool %s (high autonomy)', event.tool_name)
-                if getattr(event, 'already_executed', False):
-                    self.log_agent_event(session_id, event)
-                    yield event.to_sse()
-                    return
-                act_event = LoopPatchEvent(
-                    session_id,
-                    'act',
-                    iteration=len(collected_tool_results) + 1,
-                    budget=loop_budget,
-                    pending_action=event.tool_name,
-                    detail=f'Preparing {event.tool_name}',
-                )
-                self.log_agent_event(session_id, act_event)
-                yield act_event.to_sse()
-                async for tool_event in self.execute_tool_events(
-                    session_id=session_id,
-                    tool_name=event.tool_name,
-                    call_id=event.call_id,
-                    params=event.params,
-                    context=context,
-                    bypass_confirmation=auto_approve,
-                ):
-                    if isinstance(tool_event, ToolResultEvent):
-                        collected_tool_results.append({
-                            'call_id': tool_event.call_id,
-                            'tool_name': tool_event.tool_name,
-                            'status': tool_event.status,
-                            'result': self.budget_tool_output(tool_event, session_id, workspace),
-                            'error': tool_event.error,
-                            'artifact': tool_event.artifact,
-                        })
-                        self.merge_tool_result_into_state(workflow_state, tool_event)
-                        # Save checkpoint after each tool call
-                        try:
-                            with get_db() as db:
-                                # Strip volatile/large fields from checkpoint context to avoid DB bloat
-                                _checkpoint_ctx = {
-                                    k: v for k, v in context.items()
-                                    if k not in ('tools', 'systemPrompt', '_obsTrace', 'workflowState')
-                                }
-                                db.save_checkpoint(
-                                    session_id, project_id,
-                                    step=len(collected_tool_results),
-                                    state=workflow_state,
-                                    context=_checkpoint_ctx,
-                                    summary=f"{tool_event.tool_name}: {tool_event.status}",
-                                )
-                        except Exception as exc:
-                            logger.warning('Checkpoint save failed: %s', exc)
-                    elif isinstance(tool_event, ConfirmationRequiredEvent):
-                        pending_confirmation_seen = True
-                    if self._cancel_flags.get(session_id):
-                        yield ErrorEvent('Session cancelled by user', code='USER_CANCELLED').to_sse()
-                        return
-                    yield tool_event.to_sse()
-                    if isinstance(tool_event, ToolResultEvent):
-                        observe_event = LoopPatchEvent(
-                            session_id,
-                            'observe',
-                            iteration=len(collected_tool_results),
-                            budget=loop_budget,
-                            pending_action=tool_event.tool_name,
-                            detail=f'{tool_event.tool_name}: {tool_event.status}',
-                        )
-                        self.log_agent_event(session_id, observe_event)
-                        yield observe_event.to_sse()
-                    elif isinstance(tool_event, ConfirmationRequiredEvent):
-                        pause_event = LoopPatchEvent(
-                            session_id,
-                            'pause',
-                            iteration=len(collected_tool_results),
-                            budget=loop_budget,
-                            pending_action=tool_event.tool_name,
-                            stop_reason='waiting_confirmation',
-                            detail=tool_event.description,
-                        )
-                        self.log_agent_event(session_id, pause_event)
-                        yield pause_event.to_sse()
-                return
+        result = self._last_loop_result
+        if result is None:
+            return
 
-            if isinstance(event, TextDeltaEvent):
-                if current_msg_id is None:
-                    current_msg_id = event.message_id
-                message_content += event.text
-                assistant_accumulated_text += event.text
-            elif isinstance(event, TextDoneEvent):
-                with get_db() as db:
-                    db.save_message(session_id, event.message_id, 'assistant', message_content)
-                current_msg_id = None
-                message_content = ''
-            elif isinstance(event, ToolResultEvent):
-                if not getattr(event, 'already_persisted', False):
-                    with get_db() as db:
-                        db.execute_tool_result(event.call_id, event.tool_name, {}, event.result, event.status, event.duration_ms, session_id=session_id, artifact=event.artifact, error=event.error)
-            elif isinstance(event, WorkflowPatchEvent) and event.status == 'completed':
-                with get_db() as db:
-                    db.save_workflow_event(session_id, event.step_id, event.step_name, event.status, progress=event.progress, detail=event.detail)
-            elif isinstance(event, SessionDoneEvent):
-                session_done_seen = True
-                deferred_session_done = event
-                return
+        # Handle pending confirmation - don't emit session_done or write memory
+        if result.pending_confirmation:
+            self._session_turns.pop(session_id, None)
+            return
 
-            self.log_agent_event(session_id, event)
-            yield event.to_sse()
-
-        async for event in planner.plan(session_id, user_message, context):
-            async for sse in emit_event(event, tool_results):
-                yield sse
-
-        if tool_results and not session_done_seen and not pending_confirmation_seen and hasattr(planner, 'summarize_tool_results'):
-            # Single-round summarization: generate the final answer after tool execution.
-            # Multi-round loops produce duplicate output and confuse the frontend.
-            summarize_event = LoopPatchEvent(
-                session_id,
-                'summarize',
-                iteration=len(tool_results),
-                budget=loop_budget,
-                detail='Summarizing backend tool results',
-            )
-            self.log_agent_event(session_id, summarize_event)
-            yield summarize_event.to_sse()
-            context['systemPrompt'] = PromptBuilder.build_system_prompt(context, mode='summarize')
-            async for summary_event in planner.summarize_tool_results(session_id, user_message, context, tool_results):
-                if isinstance(summary_event, ToolCallEvent):
-                    logger.warning(
-                        'Ignoring tool call %s during terminal summarization for session %s',
-                        summary_event.tool_name,
-                        session_id,
-                    )
-                    continue
-                async for sse in emit_event(summary_event, []):
-                    yield sse
-
-        if pending_confirmation_seen:
-            session_done_seen = True
-
-        if not session_done_seen:
-            deferred_done_loop_event = LoopPatchEvent(
-                session_id,
-                'done',
-                iteration=len(tool_results),
-                budget=loop_budget,
-                stop_reason='completed',
-                detail='Planner session completed',
-            )
-            deferred_session_done = SessionDoneEvent(session_id, 'Planner session completed')
-            session_done_seen = True
-
-        if message_content:
-            with get_db() as db:
-                db.save_message(session_id, current_msg_id or f'assistant-{uuid.uuid4()}', 'assistant', message_content)
+        # Save workflow state
         workflow_state['updatedAt'] = int(time.time() * 1000)
         self.context_builder.save_state(session_id, project_id, workflow_state)
-        memory_writes = []
-        if not pending_confirmation_seen:
-            memory_writes = self.context_builder.update_memory_after_run(
-                session_id=session_id,
-                project_id=project_id,
-                user_message=user_message,
-                assistant_text=assistant_accumulated_text,
-                tool_results=tool_results,
-            )
+
+        # Memory writes
+        memory_writes = self.context_builder.update_memory_after_run(
+            session_id=session_id,
+            project_id=project_id,
+            user_message=user_message,
+            assistant_text=result.assistant_text,
+            tool_results=result.tool_results,
+            turn_id=turn_id,
+        )
         for memory in memory_writes:
             memory_event = MemoryWriteEvent(
                 memory.get('memoryId', ''),
@@ -822,38 +937,52 @@ class AgentHarness:
             )
             self.log_agent_event(session_id, memory_event)
             yield memory_event.to_sse()
+
+        # Session summary
         with get_db() as db:
-            # Set session title from first user message if summary is empty/placeholder
             session = db.get_session(session_id)
             if session and (not session.get('summary') or session.get('summary') == '新对话'):
                 db.update_session_summary(session_id, user_message[:60] if user_message else '对话 ' + session_id[:8])
 
-        # Arbor-style proactive suggestions, consolidation, and belief update
-        if not pending_confirmation_seen:
-            try:
-                consolidated = consolidate_memories(project_id)
-                if consolidated:
-                    logger.info('Consolidated %d memory groups for project %s', consolidated, project_id)
-            except Exception as _mce:
-                logger.warning('Memory consolidation failed: %s', _mce)
-            try:
-                suggestions = generate_suggestions(project_id=project_id, session_id=session_id)
-                if suggestions:
-                    self.log_agent_event(session_id, {'suggestions': suggestions, 'type': 'suggestions'})
-            except Exception as _se:
-                logger.warning('Suggestion generation failed: %s', _se)
-            try:
-                update_belief_after_session(project_id, session_id, tool_results)
-            except Exception as _be:
-                logger.warning('Post-session belief update failed: %s', _be)
+        # Memory consolidation, suggestions, belief update
+        try:
+            consolidated = consolidate_memories(project_id)
+            if consolidated:
+                logger.info('Consolidated %d memory groups for project %s', consolidated, project_id)
+        except Exception as _mce:
+            logger.warning('Memory consolidation failed: %s', _mce)
+        try:
+            suggestions = generate_suggestions(project_id=project_id, session_id=session_id)
+            if suggestions:
+                self.log_agent_event(session_id, {'suggestions': suggestions, 'type': 'suggestions'})
+        except Exception as _se:
+            logger.warning('Suggestion generation failed: %s', _se)
+        try:
+            update_belief_after_session(project_id, session_id, result.tool_results)
+        except Exception as _be:
+            logger.warning('Post-session belief update failed: %s', _be)
 
-        if not pending_confirmation_seen:
-            if deferred_done_loop_event:
-                self.log_agent_event(session_id, deferred_done_loop_event)
-                yield deferred_done_loop_event.to_sse()
-            if deferred_session_done:
-                self.log_agent_event(session_id, deferred_session_done)
-                yield deferred_session_done.to_sse()
+        # Emit done loop_patch and session_done
+        done_loop_event = LoopPatchEvent(
+            session_id,
+            'done',
+            iteration=len(result.tool_results),
+            budget=loop_budget,
+            stop_reason='completed',
+            detail='Planner session completed',
+        )
+        self.log_agent_event(session_id, done_loop_event)
+        yield done_loop_event.to_sse()
+        final_event = SessionDoneEvent(session_id, 'Planner session completed')
+        self.log_agent_event(session_id, final_event)
+        yield final_event.to_sse()
+        with get_db() as db:
+            db.update_agent_turn(
+                turn_id,
+                'failed' if result.terminal_failure else 'completed',
+                'planner_error' if result.terminal_failure else 'completed',
+            )
+        self._session_turns.pop(session_id, None)
 
     async def resume_after_confirmation(
         self,
@@ -873,6 +1002,8 @@ class AgentHarness:
             project_id = context.get('projectId') or context.get('project_id') or session.get('project_id') or 'default'
             messages = db.get_session_messages(session_id)
             tool_row = db.get_tool_call_by_call_id(call_id) if call_id else None
+            if tool_row and tool_row.get('session_id') != session_id:
+                tool_row = None
             if not tool_row:
                 calls = [
                     row for row in db.get_tool_calls(session_id)
@@ -885,6 +1016,10 @@ class AgentHarness:
             yield ErrorEvent('No confirmed tool result found to resume from', code='RESUME_NO_TOOL_RESULT').to_sse()
             yield SessionDoneEvent(session_id, 'Resume failed').to_sse()
             return
+
+        turn_id = str(tool_row.get('turn_id') or context.get('turnId') or context.get('turn_id') or f'turn-{uuid.uuid4().hex}')
+        context = {**context, 'turnId': turn_id}
+        self._session_turns[session_id] = turn_id
 
         user_message = next((m.get('content') or '' for m in reversed(messages) if m.get('role') == 'user'), '')
         workspace = self.session_workspace(project_id, session_id)
@@ -921,12 +1056,11 @@ class AgentHarness:
                 'activeSkill': active_skill.name,
                 'activeSkillInfo': skill_info,
                 'workflowState': workflow_state,
+                'currentUserMessage': user_message,
             },
             workspace=workspace,
             active_skill=skill_info,
         )
-        context['systemPrompt'] = PromptBuilder.build_system_prompt(context, mode='summarize')
-
         artifact_lookup = {
             item.get('artifact_id'): {
                 'id': item.get('artifact_id'),
@@ -957,64 +1091,73 @@ class AgentHarness:
             duration_ms=int(tool_row.get('duration_ms') or 0),
         ))
 
-        summarize_event = LoopPatchEvent(
-            session_id,
-            'summarize',
-            iteration=1,
-            budget=context.get('budget') or {'maxToolCallsPerTurn': 0},
-            pending_action=tool_result.get('tool_name'),
-            detail='Resuming after confirmed tool result',
+        loop_budget = context.get('budget') or {
+            'maxResearchCycles': 3,
+            'maxHypothesesPerCycle': 3,
+            'maxToolCallsPerTurn': 5,
+        }
+
+        # Count completed/failed tool calls for THIS turn only (not all session history)
+        turn_id_str = str(turn_id)
+        with get_db() as db:
+            all_turn_calls = db.get_tool_calls(session_id)
+        start_count = sum(
+            1 for c in all_turn_calls
+            if c.get('status') in {'completed', 'failed'}
+            and str(c.get('turn_id') or '') == turn_id_str
         )
-        self.log_agent_event(session_id, summarize_event)
-        yield summarize_event.to_sse()
 
-        assistant_text = ''
-        current_msg_id = None
-        message_content = ''
-        if hasattr(planner, 'summarize_tool_results'):
-            async for event in planner.summarize_tool_results(session_id, user_message, context, [tool_result]):
-                if isinstance(event, ToolCallEvent):
-                    logger.warning('Ignoring tool call %s during confirmation resume for session %s', event.tool_name, session_id)
-                    continue
-                if isinstance(event, TextDeltaEvent):
-                    current_msg_id = current_msg_id or event.message_id
-                    message_content += event.text
-                    assistant_text += event.text
-                elif isinstance(event, TextDoneEvent):
-                    with get_db() as db:
-                        db.save_message(session_id, event.message_id, 'assistant', message_content)
-                    current_msg_id = None
-                    message_content = ''
-                elif isinstance(event, SessionDoneEvent):
-                    continue
-                self.log_agent_event(session_id, event)
-                yield event.to_sse()
+        async for sse in self._run_loop(
+            session_id=session_id,
+            turn_id=turn_id,
+            project_id=project_id,
+            user_message=user_message,
+            context=context,
+            planner=planner,
+            workspace=workspace,
+            workflow_state=workflow_state,
+            initial_observations=[tool_result],
+            loop_budget=loop_budget,
+            start_tool_call_count=start_count,
+            initial_planner_call='continue_after_tools',
+        ):
+            yield sse
 
-        if not assistant_text:
+        result = self._last_loop_result
+        if result is None:
+            return
+
+        # Handle pending confirmation - don't emit session_done or write memory
+        if result.pending_confirmation:
+            self._session_turns.pop(session_id, None)
+            return
+
+        # Fallback text if no assistant text was generated
+        if not result.assistant_text:
             msg_id = f'assistant-{uuid.uuid4()}'
             status = tool_result.get('status') or 'completed'
             text = f'Confirmed tool `{tool_result.get("tool_name")}` finished with status `{status}`.'
             delta = TextDeltaEvent(text, msg_id)
             done = TextDoneEvent(msg_id)
-            assistant_text = text
             self.log_agent_event(session_id, delta)
             yield delta.to_sse()
             with get_db() as db:
                 db.save_message(session_id, msg_id, 'assistant', text)
             self.log_agent_event(session_id, done)
             yield done.to_sse()
-        elif message_content:
-            with get_db() as db:
-                db.save_message(session_id, current_msg_id or f'assistant-{uuid.uuid4()}', 'assistant', message_content)
 
+        # Save workflow state
         workflow_state['updatedAt'] = int(time.time() * 1000)
         self.context_builder.save_state(session_id, project_id, workflow_state)
+
+        # Memory writes
         memory_writes = self.context_builder.update_memory_after_run(
             session_id=session_id,
             project_id=project_id,
             user_message=user_message,
-            assistant_text=assistant_text,
-            tool_results=[tool_result],
+            assistant_text=result.assistant_text,
+            tool_results=result.tool_results,
+            turn_id=turn_id,
         )
         for memory in memory_writes:
             memory_event = MemoryWriteEvent(
@@ -1026,15 +1169,19 @@ class AgentHarness:
             )
             self.log_agent_event(session_id, memory_event)
             yield memory_event.to_sse()
+
+        # Belief update
         try:
-            update_belief_after_session(project_id, session_id, [tool_result])
+            update_belief_after_session(project_id, session_id, result.tool_results)
         except Exception as exc:
             logger.warning('Post-resume belief update failed: %s', exc)
+
+        # Emit done and session_done
         done_loop_event = LoopPatchEvent(
             session_id,
             'done',
-            iteration=1,
-            budget=context.get('budget') or {'maxToolCallsPerTurn': 0},
+            iteration=result.tool_call_count,
+            budget=loop_budget,
             stop_reason='completed',
             detail='Confirmation resume completed',
         )
@@ -1043,6 +1190,9 @@ class AgentHarness:
         final_event = SessionDoneEvent(session_id, 'Confirmation resume completed')
         self.log_agent_event(session_id, final_event)
         yield final_event.to_sse()
+        with get_db() as db:
+            db.update_agent_turn(turn_id, 'completed', 'confirmation_resolved')
+        self._session_turns.pop(session_id, None)
 
     def enrich_params(self, session_id: str, params: dict, context: dict) -> dict:
         structure = params.get('structure') or context.get('structure') or self.load_context_structure(context)
@@ -1067,24 +1217,25 @@ class AgentHarness:
         return enriched
 
     async def save_pending_call(self, *, call_id: str, tool_name: str, params: dict, session_id: str | None, risk_level: str, description: str, timeout_sec: int = 300):
-        async with self._pending_lock:
-            self.pending_calls[call_id] = {'call_id': call_id, 'tool_name': tool_name, 'params': params, 'session_id': session_id}
+        session_id = str(session_id or '')
+        turn_id = self._session_turns.get(session_id, '')
+        project_id = str(params.get('project_id') or params.get('projectId') or 'default')
+        # Store only canonical planner arguments. Runtime context is hydrated
+        # again from session/project identifiers after approval or restart.
         persisted_params = self.persistable_tool_params(params)
         with get_db() as db:
-            db.save_pending_confirmation(call_id=call_id, session_id=session_id, tool_name=tool_name, params=persisted_params, risk_level=risk_level, description=description, timeout_sec=timeout_sec)
-            db.execute_tool_result(call_id, tool_name, persisted_params, None, 'waiting_confirmation', 0, session_id=session_id, risk_level=risk_level, requires_confirmation=True)
+            db.save_waiting_confirmation(
+                call_id=call_id, session_id=session_id, turn_id=turn_id,
+                project_id=project_id, tool_name=tool_name, params=persisted_params,
+                risk_level=risk_level, timeout_sec=timeout_sec,
+            )
+            if turn_id:
+                db.update_agent_turn(turn_id, 'waiting_confirmation', 'waiting_confirmation')
 
     async def pop_pending_call(self, call_id: str) -> dict | None:
-        async with self._pending_lock:
-            pending = self.pending_calls.pop(call_id, None)
         with get_db() as db:
-            stored = db.get_pending_confirmation(call_id)
-            db.delete_pending_confirmation(call_id)
-        if pending:
-            return pending
-        if stored:
-            return {'call_id': stored.get('call_id'), 'tool_name': stored.get('tool_name'), 'params': stored.get('params') or {}, 'session_id': stored.get('session_id')}
-        return None
+            stored = db.get_tool_call_by_call_id(call_id)
+        return stored if stored and stored.get('status') == 'waiting_confirmation' else None
 
     def log_agent_event(self, session_id: str | None, event: PlannerEvent):
         if not session_id:
@@ -1096,8 +1247,9 @@ class AgentHarness:
             else:
                 event_type = getattr(event, 'event_type', 'event')
                 payload = self.sanitize_payload(event.__dict__)
+            turn_id = self._session_turns.get(session_id, '')
             with get_db() as db:
-                db.save_agent_event(session_id, event_type, payload)
+                db.save_agent_event(session_id, event_type, payload, turn_id=turn_id)
         except Exception:
             logger.warning('Failed to persist agent event %s', getattr(event, 'event_type', 'event') if not isinstance(event, dict) else event.get('type', 'event'), exc_info=True)
 
@@ -1179,7 +1331,6 @@ class AgentHarness:
 
     @staticmethod
     def _safe(value: str) -> str:
-        import re
         raw = str(value or 'default')
         # Block path traversal in the raw input before sanitisation
         if raw.startswith('.') or '..' in str(raw):

@@ -14,6 +14,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Optional
 
+from .migrations import apply_migrations
+
 logger = logging.getLogger(__name__)
 
 DB_PATH: Optional[str] = None
@@ -367,17 +369,17 @@ def init_db(db_path: str) -> None:
             CREATE INDEX IF NOT EXISTS idx_research_experiments_run ON research_experiments(run_id);
         ''')
         conn.commit()
-        # Migration: add jump_host_id if missing
-        try:
+        # Legacy columns predate the numbered migration system. Check explicitly
+        # instead of swallowing every ALTER failure.
+        ssh_columns = {row[1] for row in conn.execute('PRAGMA table_info(ssh_hosts)').fetchall()}
+        if 'jump_host_id' not in ssh_columns:
             conn.execute('ALTER TABLE ssh_hosts ADD COLUMN jump_host_id TEXT DEFAULT ""')
-        except Exception:
-            pass
-        # Migration: add parent_session_id for sub-agent sessions
-        try:
+        session_columns = {row[1] for row in conn.execute('PRAGMA table_info(agent_sessions)').fetchall()}
+        if 'parent_session_id' not in session_columns:
             conn.execute('ALTER TABLE agent_sessions ADD COLUMN parent_session_id TEXT DEFAULT ""')
-        except Exception:
-            pass
-        logger.info(f'Database initialized at {db_path}')
+        conn.commit()
+        schema_version = apply_migrations(conn, db_path)
+        logger.info('Database initialized at %s (schema v%s)', db_path, schema_version)
     finally:
         conn.close()
 
@@ -508,9 +510,17 @@ class UraniaDB:
     def create_session(self, session_id: str, project_id: str, **kwargs) -> dict:
         now = int(time.time() * 1000)
         self.conn.execute('''
-            INSERT OR REPLACE INTO agent_sessions
+            INSERT INTO agent_sessions
             (session_id, project_id, structure_id, model, autonomy_level, parent_session_id, created_at, updated_at, status, summary)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(session_id) DO UPDATE SET
+                project_id=excluded.project_id,
+                structure_id=COALESCE(excluded.structure_id, agent_sessions.structure_id),
+                model=CASE WHEN excluded.model != '' THEN excluded.model ELSE agent_sessions.model END,
+                autonomy_level=excluded.autonomy_level,
+                parent_session_id=CASE WHEN excluded.parent_session_id != '' THEN excluded.parent_session_id ELSE agent_sessions.parent_session_id END,
+                updated_at=excluded.updated_at,
+                summary=CASE WHEN excluded.summary != '' THEN excluded.summary ELSE agent_sessions.summary END
         ''', (
             session_id,
             project_id,
@@ -523,6 +533,14 @@ class UraniaDB:
         ))
         self.conn.commit()
         return {'sessionId': session_id, 'projectId': project_id, **kwargs}
+
+    def update_session_status(self, session_id: str, status: str) -> None:
+        now = int(time.time() * 1000)
+        self.conn.execute(
+            'UPDATE agent_sessions SET status = ?, updated_at = ? WHERE session_id = ?',
+            (status, now, session_id),
+        )
+        self.conn.commit()
 
     def get_session(self, session_id: str) -> Optional[dict]:
         row = self.conn.execute(
@@ -571,6 +589,64 @@ class UraniaDB:
 
     # ─── Tool Calls ───
 
+    def create_agent_turn(self, turn_id: str, session_id: str, project_id: str, request: dict) -> dict:
+        now = int(time.time() * 1000)
+        active = self.conn.execute(
+            '''SELECT turn_id FROM agent_turns WHERE session_id = ?
+               AND status IN ('running', 'waiting_confirmation') LIMIT 1''',
+            (session_id,),
+        ).fetchone()
+        if active and active['turn_id'] != turn_id:
+            raise RuntimeError(f'Session {session_id} already has active turn {active["turn_id"]}')
+        try:
+            self.conn.execute(
+                '''INSERT INTO agent_turns(turn_id, session_id, project_id, status, request, created_at, updated_at)
+                   VALUES (?, ?, ?, 'running', ?, ?, ?)
+                   ON CONFLICT(turn_id) DO NOTHING''',
+                (turn_id, session_id, project_id, _json_dumps_safe(request), now, now),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise RuntimeError(f'Session {session_id} already has an active turn') from exc
+        self.update_session_status(session_id, 'running')
+        return self.get_agent_turn(turn_id) or {'turnId': turn_id, 'sessionId': session_id, 'status': 'running'}
+
+    def get_agent_turn(self, turn_id: str) -> Optional[dict]:
+        row = self.conn.execute('SELECT * FROM agent_turns WHERE turn_id = ?', (turn_id,)).fetchone()
+        if not row:
+            return None
+        data = dict(row)
+        return {
+            'turnId': data.get('turn_id'), 'sessionId': data.get('session_id'),
+            'projectId': data.get('project_id'), 'status': data.get('status'),
+            'request': _json_field(data.get('request'), {}), 'stopReason': data.get('stop_reason') or '',
+            'createdAt': data.get('created_at'), 'updatedAt': data.get('updated_at'),
+        }
+
+    def update_agent_turn(self, turn_id: str, status: str, stop_reason: str = '') -> Optional[dict]:
+        now = int(time.time() * 1000)
+        row = self.conn.execute('SELECT session_id FROM agent_turns WHERE turn_id = ?', (turn_id,)).fetchone()
+        if not row:
+            return None
+        self.conn.execute(
+            'UPDATE agent_turns SET status=?, stop_reason=?, updated_at=? WHERE turn_id=?',
+            (status, stop_reason or '', now, turn_id),
+        )
+        session_status = 'waiting_confirmation' if status == 'waiting_confirmation' else status
+        self.conn.execute(
+            'UPDATE agent_sessions SET status=?, updated_at=? WHERE session_id=?',
+            (session_status, now, row['session_id']),
+        )
+        self.conn.commit()
+        return self.get_agent_turn(turn_id)
+
+    def get_active_turn(self, session_id: str) -> Optional[dict]:
+        row = self.conn.execute(
+            '''SELECT turn_id FROM agent_turns WHERE session_id=?
+               AND status IN ('running', 'waiting_confirmation') ORDER BY created_at DESC LIMIT 1''',
+            (session_id,),
+        ).fetchone()
+        return self.get_agent_turn(row['turn_id']) if row else None
+
     def execute_tool_result(
         self,
         call_id: str,
@@ -584,27 +660,54 @@ class UraniaDB:
         requires_confirmation: bool = False,
         artifact: Optional[dict] = None,
         error: Optional[str] = None,
+        turn_id: str = '',
+        project_id: str = '',
+        attempt_count: int = 0,
     ):
         now = int(time.time() * 1000)
         artifact_id = artifact.get('id') if artifact else None
+        result_json = _json_dumps_safe(result, ensure_ascii=False) if result is not None else None
+        completed_at = now if status in {'completed', 'failed', 'rejected', 'expired', 'cancelled'} else None
         self.conn.execute('''
-            INSERT OR REPLACE INTO tool_calls
-            (call_id, session_id, tool_name, params, status, result, error, artifact_id, risk_level, requires_confirmation, duration_ms, started_at, completed_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO tool_calls
+            (call_id, session_id, tool_name, params, status, result, error, artifact_id, risk_level,
+             requires_confirmation, duration_ms, started_at, completed_at, turn_id, project_id, attempt_count, resolved_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(call_id) DO UPDATE SET
+                session_id=COALESCE(excluded.session_id, tool_calls.session_id),
+                tool_name=excluded.tool_name,
+                params=CASE WHEN excluded.params != '{}' THEN excluded.params ELSE tool_calls.params END,
+                status=excluded.status,
+                result=COALESCE(excluded.result, tool_calls.result),
+                error=excluded.error,
+                artifact_id=COALESCE(excluded.artifact_id, tool_calls.artifact_id),
+                risk_level=CASE WHEN excluded.risk_level='safe' AND tool_calls.risk_level!='safe'
+                                THEN tool_calls.risk_level ELSE excluded.risk_level END,
+                requires_confirmation=MAX(tool_calls.requires_confirmation, excluded.requires_confirmation),
+                duration_ms=excluded.duration_ms,
+                completed_at=COALESCE(excluded.completed_at, tool_calls.completed_at),
+                turn_id=CASE WHEN excluded.turn_id!='' THEN excluded.turn_id ELSE tool_calls.turn_id END,
+                project_id=CASE WHEN excluded.project_id!='' THEN excluded.project_id ELSE tool_calls.project_id END,
+                attempt_count=MAX(tool_calls.attempt_count, excluded.attempt_count),
+                resolved_at=COALESCE(excluded.resolved_at, tool_calls.resolved_at)
         ''', (
             call_id,
             session_id,
             tool_name,
             _json_dumps_safe(params),
             status,
-            _json_dumps_safe(result, ensure_ascii=False) if isinstance(result, (dict, list)) else str(result),
+            result_json,
             error,
             artifact_id,
             risk_level,
             1 if requires_confirmation else 0,
             duration_ms,
             now,
-            now,
+            completed_at,
+            turn_id,
+            project_id,
+            int(attempt_count or 0),
+            completed_at,
         ))
         if artifact:
             self.save_artifact(call_id, artifact)
@@ -614,7 +717,7 @@ class UraniaDB:
         rows = self.conn.execute(
             'SELECT * FROM tool_calls WHERE session_id = ? ORDER BY started_at ASC', (session_id,)
         ).fetchall()
-        return [dict(r) for r in rows]
+        return [self._tool_call_row(dict(r)) for r in rows]
 
     def get_tool_call_by_call_id(self, call_id: str) -> Optional[dict]:
         """Recover a tool call by call_id (last resort for confirmation recovery)."""
@@ -623,13 +726,91 @@ class UraniaDB:
         ).fetchone()
         if not row:
             return None
-        data = dict(row)
-        if isinstance(data.get('params'), str):
-            try:
-                data['params'] = json.loads(data['params'])
-            except Exception:
-                data['params'] = {}
+        return self._tool_call_row(dict(row))
+
+    @staticmethod
+    def _tool_call_row(data: dict) -> dict:
+        data = dict(data)
+        data['params'] = _json_field(data.get('params'), {})
+        data['result'] = _json_field(data.get('result'), data.get('result'))
         return data
+
+    def save_waiting_confirmation(
+        self, *, call_id: str, session_id: str, turn_id: str, project_id: str,
+        tool_name: str, params: dict, risk_level: str, timeout_sec: int,
+    ) -> dict:
+        now = int(time.time() * 1000)
+        expires_at = now + max(1, int(timeout_sec)) * 1000
+        self.conn.execute(
+            '''INSERT INTO tool_calls
+               (call_id, session_id, turn_id, project_id, tool_name, params, status, risk_level,
+                requires_confirmation, duration_ms, started_at, completed_at, confirmation_expires_at, attempt_count)
+               VALUES (?, ?, ?, ?, ?, ?, 'waiting_confirmation', ?, 1, 0, ?, NULL, ?, 0)
+               ON CONFLICT(call_id) DO UPDATE SET
+                   status=CASE WHEN tool_calls.status IN ('planned', 'pending', 'waiting_confirmation')
+                               THEN 'waiting_confirmation' ELSE tool_calls.status END,
+                   confirmation_expires_at=excluded.confirmation_expires_at''',
+            (call_id, session_id, turn_id or '', project_id or '', tool_name,
+             _json_dumps_safe(params), risk_level, now, expires_at),
+        )
+        self.conn.commit()
+        return self.get_tool_call_by_call_id(call_id) or {}
+
+    def resolve_tool_confirmation(self, call_id: str, session_id: str, decision: str) -> dict:
+        if decision not in {'approve', 'reject'}:
+            raise ValueError('decision must be approve or reject')
+        now = int(time.time() * 1000)
+        self.conn.execute('BEGIN IMMEDIATE')
+        try:
+            row = self.conn.execute('SELECT * FROM tool_calls WHERE call_id=?', (call_id,)).fetchone()
+            if not row:
+                raise KeyError('confirmation_not_found')
+            item = dict(row)
+            if item.get('session_id') != session_id:
+                raise PermissionError('confirmation_session_mismatch')
+            if item.get('status') != 'waiting_confirmation':
+                raise RuntimeError(f'confirmation_not_pending:{item.get("status")}')
+            expires_at = int(item.get('confirmation_expires_at') or 0)
+            if expires_at and expires_at <= now:
+                self.conn.execute(
+                    "UPDATE tool_calls SET status='expired', resolved_at=?, completed_at=? WHERE call_id=?",
+                    (now, now, call_id),
+                )
+                self.conn.commit()
+                raise TimeoutError('confirmation_expired')
+            status = 'approved' if decision == 'approve' else 'rejected'
+            completed_at = now if status == 'rejected' else None
+            cursor = self.conn.execute(
+                '''UPDATE tool_calls SET status=?, approved_at=?, resolved_at=?, completed_at=?
+                   WHERE call_id=? AND session_id=? AND status='waiting_confirmation' ''',
+                (status, now if status == 'approved' else None, now, completed_at, call_id, session_id),
+            )
+            if cursor.rowcount != 1:
+                raise RuntimeError('confirmation_race_lost')
+            self.conn.commit()
+        except Exception:
+            if self.conn.in_transaction:
+                self.conn.rollback()
+            raise
+        return self.get_tool_call_by_call_id(call_id) or {}
+
+    def expire_due_confirmations(self, session_id: str, turn_id: str) -> list[dict]:
+        now = int(time.time() * 1000)
+        rows = self.conn.execute(
+            '''SELECT * FROM tool_calls WHERE session_id=? AND turn_id=?
+               AND status='waiting_confirmation' AND confirmation_expires_at IS NOT NULL
+               AND confirmation_expires_at <= ?''',
+            (session_id, turn_id, now),
+        ).fetchall()
+        if not rows:
+            return []
+        ids = [str(row['call_id']) for row in rows]
+        self.conn.executemany(
+            "UPDATE tool_calls SET status='expired', resolved_at=?, completed_at=? WHERE call_id=? AND status='waiting_confirmation'",
+            [(now, now, call_id) for call_id in ids],
+        )
+        self.conn.commit()
+        return [self.get_tool_call_by_call_id(call_id) or {} for call_id in ids]
 
     # ─── Confirmations ───
 
@@ -643,38 +824,19 @@ class UraniaDB:
         description: str = '',
         timeout_sec: int = 300,
     ):
-        now = int(time.time() * 1000)
-        expires_at = now + int(timeout_sec * 1000) if timeout_sec else None
-        self.conn.execute('''
-            INSERT OR REPLACE INTO pending_confirmations
-            (call_id, session_id, tool_name, params, risk_level, description, created_at, expires_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ''', (
-            call_id,
-            session_id,
-            tool_name,
-            _json_dumps_safe(params, ensure_ascii=False),
-            risk_level,
-            description,
-            now,
-            expires_at,
-        ))
-        self.conn.commit()
+        return self.save_waiting_confirmation(
+            call_id=call_id, session_id=str(session_id or ''), turn_id='', project_id='',
+            tool_name=tool_name, params=params, risk_level=risk_level, timeout_sec=timeout_sec,
+        )
 
     def get_pending_confirmation(self, call_id: str) -> Optional[dict]:
-        row = self.conn.execute(
-            'SELECT * FROM pending_confirmations WHERE call_id = ?', (call_id,)
-        ).fetchone()
-        if not row:
-            return None
-        data = dict(row)
-        if isinstance(data.get('params'), str):
-            data['params'] = json.loads(data['params'])
-        return data
+        data = self.get_tool_call_by_call_id(call_id)
+        return data if data and data.get('status') == 'waiting_confirmation' else None
 
     def delete_pending_confirmation(self, call_id: str):
-        self.conn.execute('DELETE FROM pending_confirmations WHERE call_id = ?', (call_id,))
-        self.conn.commit()
+        # Compatibility no-op: confirmations are resolved through the atomic
+        # tool_calls state transition and must never be deleted before claim.
+        return None
 
     # ─── Workflow Events ───
 
@@ -735,6 +897,10 @@ class UraniaDB:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def get_artifact(self, artifact_id: str) -> Optional[dict]:
+        row = self.conn.execute('SELECT * FROM artifacts WHERE artifact_id=?', (artifact_id,)).fetchone()
+        return dict(row) if row else None
+
     # ─── Agent Events ───
 
     def save_agent_event(
@@ -743,22 +909,36 @@ class UraniaDB:
         event_type: str,
         payload: Any,
         event_id: Optional[str] = None,
+        turn_id: str = '',
     ) -> dict:
         now = int(time.time() * 1000)
         eid = event_id or str(uuid.uuid4())
+        sequence = int(self.conn.execute(
+            'SELECT COALESCE(MAX(sequence), 0) + 1 FROM agent_events WHERE session_id=? AND turn_id=?',
+            (session_id, turn_id or ''),
+        ).fetchone()[0])
         self.conn.execute(
-            '''INSERT OR REPLACE INTO agent_events
-               (event_id, session_id, event_type, payload, created_at)
-               VALUES (?, ?, ?, ?, ?)''',
-            (eid, session_id, event_type, json.dumps(payload or {}, ensure_ascii=False), now),
+            '''INSERT INTO agent_events
+               (event_id, session_id, turn_id, sequence, event_type, payload, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)''',
+            (eid, session_id, turn_id or '', sequence, event_type,
+             json.dumps(payload or {}, ensure_ascii=False), now),
         )
         self.conn.commit()
-        return {'eventId': eid, 'sessionId': session_id, 'type': event_type, 'payload': payload or {}, 'createdAt': now}
+        return {
+            'eventId': eid, 'sessionId': session_id, 'turnId': turn_id or '',
+            'sequence': sequence, 'type': event_type, 'payload': payload or {}, 'createdAt': now,
+        }
 
-    def get_agent_events(self, session_id: str) -> list[dict]:
+    def get_agent_events(self, session_id: str, turn_id: str = '', after: int = 0) -> list[dict]:
+        clauses = ['session_id = ?', '(sequence > ? OR (sequence = 0 AND ? = 0))']
+        params: list[Any] = [session_id, int(after), int(after)]
+        if turn_id:
+            clauses.append('turn_id = ?')
+            params.append(turn_id)
         rows = self.conn.execute(
-            'SELECT * FROM agent_events WHERE session_id = ? ORDER BY created_at ASC',
-            (session_id,),
+            f'SELECT * FROM agent_events WHERE {" AND ".join(clauses)} ORDER BY sequence ASC, created_at ASC',
+            tuple(params),
         ).fetchall()
         events = []
         for row in rows:
@@ -770,6 +950,8 @@ class UraniaDB:
             events.append({
                 'eventId': data.get('event_id'),
                 'sessionId': data.get('session_id'),
+                'turnId': data.get('turn_id') or '',
+                'sequence': int(data.get('sequence') or 0),
                 'type': data.get('event_type'),
                 'payload': payload,
                 'createdAt': data.get('created_at'),
@@ -979,22 +1161,15 @@ class UraniaDB:
                 previous_metadata = json.loads(dict(existing).get('metadata') or '{}')
             except Exception:
                 previous_metadata = {}
-            observed_count = int(previous_metadata.get('observedCount') or 1) + 1
-            previous_confidence = float(previous_metadata.get('confidence') or 0.55)
-            incoming_confidence = float(metadata.get('confidence') or previous_confidence)
-            if metadata.get('status') == 'draft' or metadata.get('evidenceKind') in {'negative', 'mixed'}:
-                confidence = max(0.05, min(previous_confidence, incoming_confidence))
-            elif metadata.get('confidenceMode') == 'replace':
-                confidence = max(0.05, min(0.98, incoming_confidence))
-            else:
-                confidence = min(0.98, max(previous_confidence, incoming_confidence) + 0.04)
             metadata = {
                 **previous_metadata,
                 **metadata,
                 'firstSeenAt': previous_metadata.get('firstSeenAt') or now,
-                'lastConfirmedAt': now,
-                'observedCount': observed_count,
-                'confidence': round(confidence, 3),
+                # A content upsert is not independent evidence. Evidence writes
+                # update observedCount/confidence through add_memory_evidence().
+                'lastConfirmedAt': metadata.get('lastConfirmedAt') or previous_metadata.get('lastConfirmedAt') or now,
+                'observedCount': int(metadata.get('observedCount') or previous_metadata.get('observedCount') or 1),
+                'confidence': float(metadata.get('confidence') if metadata.get('confidence') is not None else previous_metadata.get('confidence') or 0.55),
             }
         else:
             metadata = {
@@ -1008,14 +1183,59 @@ class UraniaDB:
                 **metadata,
             }
         metadata['retentionScore'] = _memory_retention_score(metadata, now)
+        tier = str(metadata.get('tier') or _default_memory_tier(memory_type))
+        status = str(metadata.get('status') or 'active')
+        confidence = max(0.0, min(1.0, float(metadata.get('confidence') or 0.5)))
+        source = str(metadata.get('source') or '')
+        evidence_kind = str(metadata.get('evidenceKind') or 'neutral')
+        observed_count = max(1, int(metadata.get('observedCount') or 1))
+        first_seen_at = int(metadata.get('firstSeenAt') or now)
+        last_confirmed_at = int(metadata.get('lastConfirmedAt') or now)
         self.conn.execute(
-            '''INSERT OR REPLACE INTO project_memories
-               (memory_id, project_id, memory_type, title, content, metadata, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)''',
-            (mid, project_id, memory_type or 'research', title or '', content or '', json.dumps(metadata or {}, ensure_ascii=False), now),
+            '''INSERT INTO project_memories
+               (memory_id, project_id, memory_type, title, content, metadata, updated_at,
+                tier, status, confidence, source, evidence_kind, observed_count, first_seen_at, last_confirmed_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(memory_id) DO UPDATE SET
+                   project_id=excluded.project_id, memory_type=excluded.memory_type,
+                   title=excluded.title, content=excluded.content, metadata=excluded.metadata,
+                   updated_at=excluded.updated_at, tier=excluded.tier, status=excluded.status,
+                   confidence=excluded.confidence, source=excluded.source,
+                   evidence_kind=excluded.evidence_kind, observed_count=excluded.observed_count,
+                   first_seen_at=excluded.first_seen_at, last_confirmed_at=excluded.last_confirmed_at''',
+            (mid, project_id, memory_type or 'research', title or '', content or '',
+             json.dumps(metadata or {}, ensure_ascii=False), now, tier, status, confidence,
+             source, evidence_kind, observed_count, first_seen_at, last_confirmed_at),
         )
         self.conn.commit()
-        return {'memoryId': mid, 'projectId': project_id, 'memoryType': memory_type or 'research', 'title': title or '', 'content': content or '', 'metadata': metadata or {}, 'updatedAt': now}
+        return self.get_project_memory(mid) or {}
+
+    def get_project_memory(self, memory_id: str) -> Optional[dict]:
+        row = self.conn.execute('SELECT * FROM project_memories WHERE memory_id=?', (memory_id,)).fetchone()
+        return self._memory_row(dict(row)) if row else None
+
+    @staticmethod
+    def _memory_row(data: dict) -> dict:
+        try:
+            metadata = json.loads(data.get('metadata') or '{}')
+        except Exception:
+            metadata = {}
+        metadata.update({
+            'tier': data.get('tier') or metadata.get('tier') or 'episodic',
+            'status': data.get('status') or metadata.get('status') or 'active',
+            'confidence': float(data.get('confidence') if data.get('confidence') is not None else metadata.get('confidence') or 0.5),
+            'source': data.get('source') or metadata.get('source') or '',
+            'evidenceKind': data.get('evidence_kind') or metadata.get('evidenceKind') or 'neutral',
+            'observedCount': int(data.get('observed_count') or metadata.get('observedCount') or 1),
+            'firstSeenAt': int(data.get('first_seen_at') or metadata.get('firstSeenAt') or data.get('updated_at') or 0),
+            'lastConfirmedAt': int(data.get('last_confirmed_at') or metadata.get('lastConfirmedAt') or data.get('updated_at') or 0),
+        })
+        metadata['retentionScore'] = _memory_retention_score(metadata)
+        return {
+            'memoryId': data.get('memory_id'), 'projectId': data.get('project_id'),
+            'memoryType': data.get('memory_type'), 'title': data.get('title'),
+            'content': data.get('content'), 'metadata': metadata, 'updatedAt': data.get('updated_at'),
+        }
 
     def list_project_memories(self, project_id: str, memory_type: Optional[str] = None, limit: int = 20, source: Optional[str] = None, status: Optional[str] = None, evidence_kind: Optional[str] = None) -> list[dict]:
         fetch_limit = max(int(limit), 1000) if (source or status or evidence_kind) else int(limit)
@@ -1031,11 +1251,8 @@ class UraniaDB:
         out = []
         now = int(time.time() * 1000)
         for row in rows:
-            data = dict(row)
-            try:
-                metadata = json.loads(data.get('metadata') or '{}')
-            except Exception:
-                metadata = {}
+            item = self._memory_row(dict(row))
+            metadata = item['metadata']
             metadata['retentionScore'] = _memory_retention_score(metadata, now)
             if metadata.get('status') != 'superseded' and metadata['retentionScore'] < 0.15:
                 metadata['status'] = metadata.get('status') or 'stale'
@@ -1050,15 +1267,7 @@ class UraniaDB:
                 continue
             if evidence_kind and metadata.get('evidenceKind') != evidence_kind:
                 continue
-            out.append({
-                'memoryId': data.get('memory_id'),
-                'projectId': data.get('project_id'),
-                'memoryType': data.get('memory_type'),
-                'title': data.get('title'),
-                'content': data.get('content'),
-                'metadata': metadata,
-                'updatedAt': data.get('updated_at'),
-            })
+            out.append(item)
         out.sort(key=lambda item: (
             float((item.get('metadata') or {}).get('retentionScore') or 0),
             int(item.get('updatedAt') or 0),
@@ -1078,26 +1287,68 @@ class UraniaDB:
         metadata['retentionScore'] = _memory_retention_score(metadata)
         now = int(time.time() * 1000)
         self.conn.execute(
-            'UPDATE project_memories SET metadata = ?, updated_at = ? WHERE memory_id = ?',
-            (json.dumps(metadata, ensure_ascii=False), now, memory_id),
+            '''UPDATE project_memories SET metadata=?, updated_at=?, tier=?, status=?, confidence=?,
+               source=?, evidence_kind=?, observed_count=?, first_seen_at=?, last_confirmed_at=?
+               WHERE memory_id=?''',
+            (json.dumps(metadata, ensure_ascii=False), now,
+             metadata.get('tier') or data.get('tier') or 'episodic',
+             metadata.get('status') or data.get('status') or 'active',
+             float(metadata.get('confidence') or data.get('confidence') or 0.5),
+             metadata.get('source') or data.get('source') or '',
+             metadata.get('evidenceKind') or data.get('evidence_kind') or 'neutral',
+             int(metadata.get('observedCount') or data.get('observed_count') or 1),
+             int(metadata.get('firstSeenAt') or data.get('first_seen_at') or now),
+             int(metadata.get('lastConfirmedAt') or data.get('last_confirmed_at') or now),
+             memory_id),
         )
         self.conn.commit()
-        return {
-            'memoryId': data.get('memory_id'),
-            'projectId': data.get('project_id'),
-            'memoryType': data.get('memory_type'),
-            'title': data.get('title'),
-            'content': data.get('content'),
-            'metadata': metadata,
-            'updatedAt': now,
-        }
+        return self.get_project_memory(memory_id)
 
     def save_project_memory(self, project_id: str, memory_type: str, title: str, content: str, tier: str = 'explicit', metadata: Optional[dict] = None) -> dict:
         """Save a user-managed explicit memory. Always L1/explicit tier."""
         return self.upsert_project_memory(
             project_id, memory_type, title, content,
-            metadata={'tier': tier, 'status': 'active', **dict(metadata or {})},
+            metadata={'tier': tier, 'status': 'active', 'source': 'user', **dict(metadata or {})},
         )
+
+    def add_memory_evidence(
+        self, *, evidence_id: str, memory_id: str, project_id: str,
+        session_id: str = '', turn_id: str = '', call_id: str = '', artifact_id: str = '',
+        experiment_id: str = '', outcome: str = 'neutral', metadata: Optional[dict] = None,
+    ) -> dict:
+        now = int(time.time() * 1000)
+        self.conn.execute(
+            '''INSERT INTO memory_evidence
+               (evidence_id, memory_id, project_id, session_id, turn_id, call_id, artifact_id,
+                experiment_id, outcome, metadata, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(evidence_id) DO NOTHING''',
+            (evidence_id, memory_id, project_id, session_id or '', turn_id or '', call_id or '',
+             artifact_id or '', experiment_id or '', outcome or 'neutral',
+             _json_dumps_safe(metadata or {}), now),
+        )
+        rows = self.conn.execute(
+            'SELECT outcome FROM memory_evidence WHERE memory_id=?', (memory_id,),
+        ).fetchall()
+        outcomes = [str(row['outcome'] or 'neutral') for row in rows]
+        count = len(outcomes)
+        if 'user_confirmed' in outcomes:
+            confidence = 0.95
+        elif outcome == 'negative' or outcomes.count('negative') > outcomes.count('positive'):
+            confidence = min(0.9, 0.58 + 0.08 * outcomes.count('negative'))
+        else:
+            confidence = min(0.92, 0.5 + 0.12 * outcomes.count('positive') + 0.03 * outcomes.count('neutral'))
+        memory = self.get_project_memory(memory_id)
+        meta = dict((memory or {}).get('metadata') or {})
+        meta.update({'observedCount': max(1, count), 'confidence': round(confidence, 3), 'lastConfirmedAt': now})
+        self.update_project_memory_metadata(memory_id, meta)
+        return {'evidenceId': evidence_id, 'memoryId': memory_id, 'outcome': outcome, 'count': count}
+
+    def list_memory_evidence(self, memory_id: str) -> list[dict]:
+        rows = self.conn.execute(
+            'SELECT * FROM memory_evidence WHERE memory_id=? ORDER BY created_at ASC', (memory_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
 
     def delete_project_memory(self, memory_id: str) -> bool:
         cursor = self.conn.execute('DELETE FROM project_memories WHERE memory_id = ?', (memory_id,))

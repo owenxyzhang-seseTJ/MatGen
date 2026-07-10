@@ -250,6 +250,11 @@ async def create_project_memory(project_id: str, request: dict):
     with get_db() as db:
         _ensure_project(db, project_id)
         result = db.save_project_memory(project_id, memory_type, title, content, tier='explicit')
+        db.add_memory_evidence(
+            evidence_id=f'user-memory-{result["memoryId"]}', memory_id=result['memoryId'],
+            project_id=project_id, outcome='user_confirmed',
+        )
+        result = db.get_project_memory(result['memoryId']) or result
         return {'ok': True, 'memory': result}
 
 
@@ -282,6 +287,11 @@ async def pin_project_memory(memory_id: str):
         memory = db.update_project_memory_metadata(memory_id, {'pinned': True, 'status': 'active'})
         if not memory:
             raise HTTPException(404, f'Memory {memory_id} not found')
+        db.add_memory_evidence(
+            evidence_id=f'user-pin-{memory_id}', memory_id=memory_id,
+            project_id=memory['projectId'], outcome='user_confirmed',
+        )
+        memory = db.get_project_memory(memory_id) or memory
         return {'ok': True, 'memory': memory}
 
 

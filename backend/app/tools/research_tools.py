@@ -76,20 +76,21 @@ class RunResearchCycleTool(BaseTool):
 
 class DispatchResearchNodeTool(BaseTool):
     name = 'dispatch_research_node'
-    description = 'Record validation evidence for a Research Mode Idea Tree node and write positive or negative insight memory.'
+    description = 'Attach server-verifiable tool/artifact references to a Research Mode node. Client-declared success or scores are never trusted.'
     schema_ = {
         'type': 'object',
         'properties': {
             'research_run_id': {'type': 'string'},
             'run_id': {'type': 'string'},
             'node_id': {'type': 'string'},
-            'status': {'type': 'string', 'description': 'Use running/pending when evidence is not ready; failed/error for negative evidence.'},
-            'success': {'type': 'boolean'},
-            'score': {'type': 'number'},
             'insight': {'type': 'string'},
-            'artifact_ids': {'type': 'array', 'items': {'type': 'string'}},
-            'metrics': {'type': 'object'},
-            'error': {'type': 'string'},
+            'evidence_refs': {
+                'type': 'object',
+                'properties': {
+                    'call_ids': {'type': 'array', 'items': {'type': 'string'}},
+                    'artifact_ids': {'type': 'array', 'items': {'type': 'string'}},
+                },
+            },
         },
         'required': ['node_id'],
     }
@@ -107,16 +108,9 @@ class DispatchResearchNodeTool(BaseTool):
         if not run_id or not node_id:
             raise RuntimeError('research_run_id and node_id are required')
         payload = {
-            'score': params.get('score'),
             'insight': params.get('insight'),
-            'artifactIds': params.get('artifactIds') or params.get('artifact_ids') or [],
-            'metrics': params.get('metrics') or {},
-            'error': params.get('error') or '',
+            'evidenceRefs': params.get('evidenceRefs') or params.get('evidence_refs') or {},
         }
-        if 'success' in params:
-            payload['success'] = params.get('success')
-        if params.get('status'):
-            payload['status'] = params.get('status')
         result = _runtime().dispatch(run_id, node_id, payload)
         return ToolResult(data=result)
 

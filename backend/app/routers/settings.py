@@ -166,9 +166,11 @@ async def agent_status():
     """Return backend-visible Urania runtime status."""
     config = UraniaRuntimeConfig.from_env()
     online = urania_available()
-    planner = 'mock' if config.runtime == 'mock' else ('urania-rpc' if config.command else 'llm')
+    planner = 'mock' if config.runtime == 'mock' else ('runtime-rpc' if config.command else 'llm')
     return {
         'runtime': config.runtime,
+        'kind': config.kind,
+        'source': config.source,
         'planner': planner,
         'status': 'online' if online else 'offline',
         'command': config.command,

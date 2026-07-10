@@ -1,6 +1,6 @@
 SHELL := /bin/zsh
 
-.PHONY: install dev dev-web backend renderer build audit pycheck
+.PHONY: install dev dev-web backend renderer build audit pycheck test
 
 install:
 	npm install
@@ -24,14 +24,10 @@ audit:
 	npm audit
 
 pycheck:
-	PYTHONPYCACHEPREFIX=/private/tmp/matgen-pycache python3 -m py_compile \
-		backend/app/main.py \
-		backend/app/services/urania_planner.py \
-		backend/app/services/model_router.py \
-		backend/app/services/structure_parser.py \
-		backend/app/tools/__init__.py \
-		backend/app/tools/compute_workflows.py \
-		backend/app/tools/ssh_tools.py \
-		backend/app/services/ssh/host_manager.py \
-		backend/app/services/ssh/pool.py \
-		backend/app/services/ssh/hpc_tools.py
+	python3 -m compileall backend/app backend/tests
+
+test:
+	cd backend && python3 -m pytest tests -q
+	python3 -m compileall backend/app backend/tests
+	npm test
+	npm run build

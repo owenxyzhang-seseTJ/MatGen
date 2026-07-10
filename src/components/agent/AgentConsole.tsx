@@ -7,11 +7,9 @@
  *   1. Append the user message via agentSessionStore.addMessage
  *   2. Build a UraniaRunRequest with the current project / structure / autonomy
  *      / locale / model context
- *   3. In Electron: call window.matgen.urania.run(request) — the Urania event
- *      subscription in useUraniaEvents feeds streaming text / tool calls /
- *      workflow patches back into the store.
- *   4. In browser dev (no window.matgen): fall back to aurania.runAgentSession
- *      and pump the SSE stream into the same store actions.
+ *   3. Use agentTransport.createAgentTurn to start a turn, then
+ *      agentTransport.streamAgentTurn to subscribe to the SSE event stream.
+ *      The event → store mapping lives in utils/dispatchEvent.ts.
  *
  * Layout: flex column — MessageList grows, AgentSender pinned to bottom.
  *
@@ -23,55 +21,10 @@ import { useAgentSessionStore } from '@/stores/agentSessionStore';
 import { useProjectStore } from '@/stores/projectStore';
 import { useUIStore } from '@/stores/uiStore';
 import { useDocumentStore } from '@/stores/documentStore';
-import { resumeAgentSession, runAgentSession } from '@/services/api';
-import { translateRawUraniaEvent } from '@/utils/events';
-import { dispatchUraniaEvent } from '@/utils/dispatchEvent';
-import type { UraniaFrontendEvent, UraniaRunRequest } from '@/types';
+import { cancelAgentTurn, createAgentTurn, streamAgentTurn } from '@/services/agentTransport';
+import type { UraniaRunRequest } from '@/types';
 import MessageList from './MessageList';
 import AgentSender from './AgentSender';
-
-// ─── SSE stream parser (dev fallback) ───
-// Reads a fetch Response body as a stream of SSE-style `data: {...}` lines
-// and dispatches each parsed UraniaFrontendEvent into the agent session store.
-
-async function pumpSseStream(response: Response): Promise<void> {
-  if (!response.body) return;
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
-
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      // SSE events are separated by double newlines.
-      let sepIdx: number;
-      while ((sepIdx = buffer.indexOf('\n\n')) !== -1) {
-        const rawEvent = buffer.slice(0, sepIdx);
-        buffer = buffer.slice(sepIdx + 2);
-        // Each event may have multiple lines; we only care about `data:` lines.
-        const dataLines = rawEvent
-          .split('\n')
-          .filter((l) => l.startsWith('data:'))
-          .map((l) => l.slice(5).trimStart());
-        if (dataLines.length === 0) continue;
-        const payload = dataLines.join('\n');
-        if (!payload) continue;
-        try {
-          const raw = JSON.parse(payload) as Record<string, unknown>;
-          const event = translateRawUraniaEvent(raw) ?? (raw as unknown as UraniaFrontendEvent);
-          dispatchUraniaEvent(event);
-        } catch {
-          // Malformed JSON — skip. Don't crash the stream.
-        }
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
 
 // ─── Component ───
 
@@ -116,8 +69,6 @@ const AgentConsole: React.FC = () => {
   const handleSend = useCallback(
     async (text: string, options?: { thinking: boolean; thinkingIntensity: string; webSearch: boolean }) => {
       if (!text.trim()) return;
-      const isElectron = typeof window !== 'undefined' && Boolean(window.matgen);
-
       // 1. Append the user message immediately.
       addMessage({
         id: `user-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
@@ -153,12 +104,21 @@ const AgentConsole: React.FC = () => {
         },
       };
 
-      // 3. Dispatch to the runtime.
-      if (isElectron && window.matgen?.urania?.run) {
-        // Electron — Urania events arrive via useUraniaEvents subscription.
-        try {
-          await window.matgen.urania.run(request);
-        } catch (err) {
+      // 3. Create a durable turn, then consume its replayable event stream.
+      const controller = new AbortController();
+      abortRef.current = controller;
+      try {
+        const turn = await createAgentTurn({
+          sessionId: request.sessionId,
+          message: request.message,
+          context: request.context as Record<string, unknown>,
+        });
+        useAgentSessionStore.getState().setActiveTurn(turn.turnId, 0);
+        await streamAgentTurn(turn.sessionId, turn.turnId, controller.signal);
+      } catch (err) {
+        if (controller.signal.aborted) {
+          finalizeStreaming();
+        } else {
           addMessage({
             id: `err-${Date.now()}`,
             role: 'system',
@@ -166,37 +126,8 @@ const AgentConsole: React.FC = () => {
             timestamp: Date.now(),
           });
         }
-      } else {
-        // Browser dev fallback — pump SSE stream into the store.
-        const controller = new AbortController();
-        abortRef.current = controller;
-        try {
-          const response = await runAgentSession({
-            sessionId: request.sessionId,
-            message: request.message,
-            context: request.context as Record<string, unknown>,
-            signal: controller.signal,
-          });
-          if (!response.ok) {
-            const body = await response.json().catch(() => ({}));
-            throw new Error(body.detail || `agent.run failed: ${response.status} ${response.statusText}`);
-          }
-          await pumpSseStream(response);
-        } catch (err) {
-          if (controller.signal.aborted) {
-            // User pressed Stop — finalize whatever was streaming.
-            finalizeStreaming();
-          } else {
-            addMessage({
-              id: `err-${Date.now()}`,
-              role: 'system',
-              content: `[agent.run] ${err instanceof Error ? err.message : String(err)}`,
-              timestamp: Date.now(),
-            });
-          }
-        } finally {
-          abortRef.current = null;
-        }
+      } finally {
+        abortRef.current = null;
       }
     },
     [
@@ -218,39 +149,25 @@ const AgentConsole: React.FC = () => {
       abortRef.current = null;
     }
     // Notify backend to cancel
-    const sid = useAgentSessionStore.getState().sessionId;
-    if (sid) {
-      fetch('/api/agent/cancel/' + encodeURIComponent(sid), { method: 'POST' }).catch(() => {});
+    const state = useAgentSessionStore.getState();
+    if (state.sessionId && state.activeTurnId) {
+      void cancelAgentTurn(state.sessionId, state.activeTurnId).catch(() => {});
     }
     // Finalize both streaming text and reasoning.
     finalizeStreaming();
     finalizeReasoning();
   }, [finalizeStreaming, finalizeReasoning]);
 
-  const handleResumeAfterConfirmation = useCallback(
-    async (callId?: string) => {
-      const sid = useAgentSessionStore.getState().sessionId;
-      if (!sid) return;
+  const handleContinueAfterConfirmation = useCallback(
+    async () => {
+      const state = useAgentSessionStore.getState();
+      const sid = state.sessionId;
+      const turnId = state.activeTurnId;
+      if (!sid || !turnId) return;
       const controller = new AbortController();
       abortRef.current = controller;
       try {
-        const response = await resumeAgentSession({
-          sessionId: sid,
-          callId,
-          context: {
-            projectId: currentProject?.projectId ?? 'default',
-            structureId: currentStructure?.structureId,
-            autonomyLevel,
-            locale,
-            model: selectedModelName || undefined,
-          },
-          signal: controller.signal,
-        });
-        if (!response.ok) {
-          const body = await response.json().catch(() => ({}));
-          throw new Error(body.detail || `agent.resume failed: ${response.status} ${response.statusText}`);
-        }
-        await pumpSseStream(response);
+        await streamAgentTurn(sid, turnId, controller.signal);
       } catch (err) {
         if (!controller.signal.aborted) {
           addMessage({
@@ -264,19 +181,19 @@ const AgentConsole: React.FC = () => {
         abortRef.current = null;
       }
     },
-    [addMessage, autonomyLevel, currentProject, currentStructure, locale, selectedModelName],
+    [addMessage],
   );
 
   // Resume the paused backend loop after confirmation approval.
   React.useEffect(() => {
     const handler = (event: Event) => {
       const detail = (event as CustomEvent<{ action?: string; callId?: string }>).detail;
-      if (detail?.action !== 'approved') return;
-      void handleResumeAfterConfirmation(detail.callId);
+      if (!detail?.action) return;
+      void handleContinueAfterConfirmation();
     };
     window.addEventListener('matgen:confirmation-resolved', handler);
     return () => window.removeEventListener('matgen:confirmation-resolved', handler);
-  }, [handleResumeAfterConfirmation]);
+  }, [handleContinueAfterConfirmation]);
 
   const handlePromptClick = useCallback(
     (text: string) => {

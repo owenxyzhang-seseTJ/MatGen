@@ -15,9 +15,8 @@ import {
 } from '@ant-design/icons';
 import { useAgentSessionStore } from '@/stores/agentSessionStore';
 import { useT } from '@/i18n';
-import { apiFetch } from '@/services/api';
-import { applyStructureEditResult } from '@/utils/structureEdit';
-import type { ConfirmationItem, ToolCallStatus } from '@/types';
+import { resolveTurnConfirmation } from '@/services/agentTransport';
+import type { ConfirmationItem } from '@/types';
 
 const { Text, Title } = Typography;
 
@@ -117,26 +116,19 @@ const ConfirmationModal: React.FC = () => {
     setActingSet((prev) => new Set(prev).add(callId));
     setError(null);
     try {
-      const response = await apiFetch('/tools/confirm', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ call_id: callId, action }),
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.detail || `confirm failed: ${response.status}`);
-      const payload = body?.event?.payload ?? body;
-      if (payload && payload.status) {
-        const s = store.getState();
-        s.updateToolCall(callId, {
-          status: payload.status as ToolCallStatus,
-          result: payload.result,
-          error: payload.error,
-          artifact: payload.artifact,
-          durationMs: payload.durationMs ?? payload.duration_ms,
-        });
-        if (payload.artifact) s.addArtifact(payload.artifact);
-        void applyStructureEditResult(payload.result);
+      const confirm = confirmations.find((c) => c.callId === callId);
+      const s = store.getState();
+      const sessionId = confirm?.sessionId || s.sessionId || '';
+      const turnId = confirm?.turnId || s.activeTurnId || '';
+      if (!sessionId || !turnId) {
+        throw new Error('Missing session/turn context for confirmation');
       }
+      await resolveTurnConfirmation({
+        sessionId,
+        turnId,
+        callId,
+        decision: action === 'approved' ? 'approve' : 'reject',
+      });
       store.getState().resolveConfirmation(callId, action);
       window.dispatchEvent(new CustomEvent('matgen:confirmation-resolved', {
         detail: { callId, action },

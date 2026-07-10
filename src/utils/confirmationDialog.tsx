@@ -7,45 +7,39 @@
  * When the agent requires confirmation for a high-risk tool call, the Zustand
  * store triggers this dialog instead of relying on a rendered component.
  */
-import { Modal, message } from 'antd';
+import { Modal } from 'antd';
 import { useUIStore } from '@/stores/uiStore';
 
 function _locale(): string {
   try { return useUIStore.getState().effectiveLocale || 'en-US'; } catch { return 'en-US'; }
 }
-import type { ConfirmationItem, ToolCallStatus } from '@/types';
-import { apiFetch } from '@/services/api';
-import { applyStructureEditResult } from '@/utils/structureEdit';
+import type { ConfirmationItem } from '@/types';
+import { resolveTurnConfirmation } from '@/services/agentTransport';
 import { useAgentSessionStore } from '@/stores/agentSessionStore';
 
-let activeConfirmations = new Set<string>();
+let activeConfirmation: string | null = null;
+
+function showNextConfirmation(): void {
+  if (activeConfirmation) return;
+  const item = useAgentSessionStore.getState().confirmations.find((confirmation) => !confirmation.resolvedAt);
+  if (!item) return;
+  activeConfirmation = item.callId;
+  showConfirmationDialog(item);
+}
 
 /**
  * Subscribe to the Zustand store and watch for new unhandled confirmations.
  * When a confirmation arrives, show a Codex-style modal dialog.
  */
 export function watchConfirmations(): () => void {
-  const unsub = useAgentSessionStore.subscribe((state, prevState) => {
-    const current = (state.confirmations || []).filter((c: ConfirmationItem) => c && !c.resolvedAt);
-    const previous = (prevState.confirmations || []).filter((c: ConfirmationItem) => c && !c.resolvedAt);
-
-    if (current.length === 0) return;
-    if (current.length <= previous.length) return;
-
-    // New confirmation arrived — find which one is new
-    const newItems = current.filter((c: ConfirmationItem) => !activeConfirmations.has(c.callId));
-    if (newItems.length === 0) return;
-
-    const item = newItems[0];
-    activeConfirmations.add(item.callId);
-    showConfirmationDialog(item);
-  });
+  const unsub = useAgentSessionStore.subscribe(() => queueMicrotask(showNextConfirmation));
+  queueMicrotask(showNextConfirmation);
 
   return unsub;
 }
 
 function showConfirmationDialog(confirm: ConfirmationItem): void {
-  const isHigh = confirm.riskLevel === 'high';
+  const isHigh = confirm.riskLevel === 'high' || confirm.riskLevel === 'unknown';
 
   const locale = _locale();
   const t = (key: string) => _t(key, locale);
@@ -87,25 +81,20 @@ function showConfirmationDialog(confirm: ConfirmationItem): void {
       style: { borderRadius: 6 },
     },
     onOk: async () => {
-      try {
-        await resolveConfirmation(confirm.callId, 'approved');
-        // Resume the paused backend loop with the confirmed tool result.
-        window.dispatchEvent(new CustomEvent('matgen:confirmation-resolved', {
-          detail: { callId: confirm.callId, action: 'approved' },
-        }));
-      } finally {
-        activeConfirmations.delete(confirm.callId);
-      }
+      await resolveConfirmation(confirm, 'approved');
+      window.dispatchEvent(new CustomEvent('matgen:confirmation-resolved', {
+        detail: { callId: confirm.callId, action: 'approved' },
+      }));
+      activeConfirmation = null;
+      queueMicrotask(showNextConfirmation);
     },
     onCancel: async () => {
-      try {
-        await resolveConfirmation(confirm.callId, 'rejected');
-        window.dispatchEvent(new CustomEvent('matgen:confirmation-resolved', {
-          detail: { callId: confirm.callId, action: 'rejected' },
-        }));
-      } finally {
-        activeConfirmations.delete(confirm.callId);
-      }
+      await resolveConfirmation(confirm, 'rejected');
+      window.dispatchEvent(new CustomEvent('matgen:confirmation-resolved', {
+        detail: { callId: confirm.callId, action: 'rejected' },
+      }));
+      activeConfirmation = null;
+      queueMicrotask(showNextConfirmation);
     },
   });
 }
@@ -156,33 +145,14 @@ function _t(key: string, locale: string): string {
   return map[key] || key;
 }
 
-async function resolveConfirmation(callId: string, action: 'approved' | 'rejected'): Promise<void> {
-  try {
-    const response = await apiFetch('/tools/confirm', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ call_id: callId, action }),
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.detail || `confirm failed: ${response.status}`);
-
-    const payload = body?.event?.payload ?? body;
-    const store = useAgentSessionStore.getState();
-
-    if (payload && payload.status) {
-      store.updateToolCall(callId, {
-        status: payload.status as ToolCallStatus,
-        result: payload.result,
-        error: payload.error,
-        artifact: payload.artifact,
-        durationMs: payload.durationMs ?? payload.duration_ms,
-      });
-      if (payload.artifact) store.addArtifact(payload.artifact);
-      void applyStructureEditResult(payload.result);
-    }
-
-    store.resolveConfirmation(callId, action);
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error));
-  }
+async function resolveConfirmation(confirm: ConfirmationItem, action: 'approved' | 'rejected'): Promise<void> {
+  const store = useAgentSessionStore.getState();
+  const sessionId = confirm.sessionId || store.sessionId;
+  const turnId = confirm.turnId || store.activeTurnId;
+  if (!sessionId || !turnId) throw new Error('Confirmation is not attached to an active Agent turn');
+  await resolveTurnConfirmation({
+    sessionId, turnId, callId: confirm.callId,
+    decision: action === 'approved' ? 'approve' : 'reject',
+  });
+  store.resolveConfirmation(confirm.callId, action);
 }

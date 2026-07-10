@@ -12,7 +12,7 @@ const zhCN = {
   'app.name': 'MatGen',
 
   // Top bar
-  'top.uraniaRuntime': 'Urania 内核',
+  'top.uraniaRuntime': 'Agent 运行时',
   'top.online': '在线',
   'top.offline': '离线',
   'top.autonomy.low': '低 - 每一步都确认',
@@ -45,10 +45,11 @@ const zhCN = {
   'left.spaceGroup': '空间群',
   'left.lattice': 'a,b,c',
   'left.atoms': '原子数',
-  'left.uraniaRuntime': 'Urania 内核',
+  'left.uraniaRuntime': 'Agent 运行时',
   'left.runtime': '运行时',
   'left.planner.mock': 'Mock',
   'left.planner.urania-rpc': 'Urania RPC',
+  'left.planner.runtime-rpc': 'Pi/Urania RPC',
   'left.planner.llm': 'LLM/API',
   'left.model': '模型',
   'left.context': '上下文',

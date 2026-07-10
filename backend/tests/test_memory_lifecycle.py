@@ -25,7 +25,10 @@ def test_consolidate_memories_creates_workflow_pattern(tmp_path):
                 'session_episode',
                 f'RASPA adsorption run {idx}',
                 'RASPA N2 adsorption workflow succeeded.',
-                {'tier': 'episodic', 'source': 'agent_run', 'confidence': 0.7},
+                    {
+                        'tier': 'episodic', 'source': 'agent_run', 'confidence': 0.7,
+                        'status': 'active', 'evidenceKind': 'positive', 'sourceSessionId': f's{idx}',
+                    },
             )
 
     assert consolidate_memories('p1') == 1
@@ -118,23 +121,24 @@ def test_research_failure_records_conflict_memory_against_best_practice(tmp_path
     run_id = created['run']['runId']
     first_cycle = runtime.cycle(run_id)
     first_node = first_cycle['createdNodes'][0]['nodeId']
-    runtime.dispatch(run_id, first_node, {
-        'success': True,
-        'score': 0.9,
-        'insight': 'baseline route works',
-        'metrics': {'score': 0.9, 'validated': True},
-    })
+    with get_db() as db:
+        db.execute_tool_result('positive-1', 'validate_route', {}, {'ok': True}, 'completed', project_id='p1')
+        db.execute_tool_result('positive-2', 'validate_route', {}, {'ok': True}, 'completed', project_id='p1')
+    runtime.dispatch(run_id, first_node, {'insight': 'baseline route works', 'evidenceRefs': {'callIds': ['positive-1']}})
+    runtime.dispatch(run_id, first_node, {'insight': 'baseline route repeats', 'evidenceRefs': {'callIds': ['positive-2']}})
 
     second_cycle = runtime.cycle(run_id)
     cycle_numbers = {(node['metadata'] or {}).get('cycle') for node in second_cycle['createdNodes']}
     assert cycle_numbers == {2}
     failed_node = second_cycle['createdNodes'][0]['nodeId']
-    runtime.dispatch(run_id, failed_node, {'success': False, 'score': 0.1, 'insight': 'same route now fails'})
+    with get_db() as db:
+        db.execute_tool_result('negative-1', 'validate_route', {}, None, 'failed', project_id='p1', error='failed')
+    runtime.dispatch(run_id, failed_node, {'insight': 'same route now fails', 'evidenceRefs': {'callIds': ['negative-1']}})
 
     with get_db() as db:
         conflicts = db.list_project_memories('p1', source='research_conflict', limit=10)
     assert len(conflicts) == 1
-    assert conflicts[0]['title'] == 'Knowledge conflict detected'
+    assert conflicts[0]['title'] == 'Verified knowledge conflict'
 
 
 def test_research_dispatch_without_evidence_does_not_promote_memory(tmp_path):
@@ -149,7 +153,7 @@ def test_research_dispatch_without_evidence_does_not_promote_memory(tmp_path):
 
     assert result['requiresEvidence'] is True
     assert result['memory'] is None
-    assert result['node']['status'] == 'running'
+    assert result['node']['status'] == 'pending_evidence'
     with get_db() as db:
         best = db.list_project_memories('p1', memory_type='research_best_practice', limit=10)
     assert best == []
@@ -173,3 +177,39 @@ def test_plan_generated_step_ids_chain_to_previous_generated_step(tmp_path):
         for step in plan['steps']:
             parents.append(db.get_research_node(step['stepId'])['parentId'])
     assert parents == ['node-plan-1-root', 'plan-1-step-1', 'plan-1-step-2']
+
+
+def test_current_cjk_request_drives_memory_ranking(tmp_path):
+    _init(tmp_path)
+    builder = AgentContextBuilder(tmp_path)
+    with get_db() as db:
+        db.create_project('p1', 'P1')
+        db.create_session('s1', 'p1')
+        db.save_project_memory('p1', 'note', 'HPC queue', '检查 Slurm 排队状态')
+        db.save_project_memory('p1', 'note', '吸附能参数', '吸附能计算使用已确认参数')
+    context = builder.build(
+        session_id='s1', project_id='p1',
+        context={'currentUserMessage': '请继续吸附能计算'}, workspace=tmp_path,
+        active_skill={'name': 'general'},
+    )
+    assert context['projectMemories'][0]['title'] == '吸附能参数'
+
+
+def test_memory_evidence_is_idempotent_per_turn(tmp_path):
+    _init(tmp_path)
+    builder = AgentContextBuilder(tmp_path)
+    with get_db() as db:
+        db.create_project('p1', 'P1')
+        db.create_session('s1', 'p1')
+    kwargs = {
+        'session_id': 's1', 'project_id': 'p1', 'turn_id': 't1',
+        'user_message': 'run', 'assistant_text': 'done',
+        'tool_results': [{'call_id': 'c1', 'tool_name': 'safe', 'status': 'completed'}],
+    }
+    builder.update_memory_after_run(**kwargs)
+    builder.update_memory_after_run(**kwargs)
+    with get_db() as db:
+        evidence = db.list_memory_evidence('procedure-t1')
+        memory = db.get_project_memory('procedure-t1')
+    assert len(evidence) == 1
+    assert memory['metadata']['observedCount'] == 1

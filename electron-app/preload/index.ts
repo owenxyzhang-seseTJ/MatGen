@@ -8,9 +8,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 
 type DialogOptions = Record<string, unknown>;
-type UraniaRunRequest = { sessionId: string; message: string; context: Record<string, unknown> };
 type BackendStatus = 'stopped' | 'starting' | 'running' | 'error';
-type ConfirmationAction = 'approved' | 'rejected';
 type GenMatViewerPayload = {
   structureId?: string;
   projectId?: string;
@@ -47,8 +45,6 @@ contextBridge.exposeInMainWorld('urania', {
     syncModels: (providers: Record<string, unknown>, modelsPath?: string) =>
       ipcRenderer.invoke('urania:sync-models', providers, modelsPath),
 
-    run: (request: UraniaRunRequest) => ipcRenderer.invoke('urania:run', request),
-
     /**
      * Subscribe to stable frontend events from Urania.
      *
@@ -61,10 +57,6 @@ contextBridge.exposeInMainWorld('urania', {
       ipcRenderer.on('urania:event', handler);
       return () => ipcRenderer.removeListener('urania:event', handler);
     },
-
-    /** Approve or reject a pending confirmation */
-    sendConfirmation: (callId: string, action: ConfirmationAction) =>
-      ipcRenderer.invoke('urania:confirm', callId, action),
   },
 
   // ─── App Info ───

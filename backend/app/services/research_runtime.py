@@ -125,7 +125,12 @@ class ResearchRuntime:
             if (node.get('metadata') or {}).get('kind') == 'hypothesis'
         ]
         cycle_index = (max(previous_cycles) if previous_cycles else 0) + 1
-        templates = self._hypothesis_templates(run, cycle_index)
+        budget = run.get('budget') or {}
+        max_cycles = max(1, int(budget.get('maxCycles') or budget.get('maxResearchCycles') or 3))
+        if cycle_index > max_cycles:
+            raise ValueError(f'Research cycle budget exhausted ({max_cycles})')
+        max_ideas = max(1, int(budget.get('maxIdeasPerCycle') or budget.get('maxHypothesesPerCycle') or 3))
+        templates = self._hypothesis_templates(run, cycle_index)[:max_ideas]
         created_nodes = []
         memories = []
         with get_db() as db:
@@ -175,150 +180,201 @@ class ResearchRuntime:
 
     def dispatch(self, run_id: str, node_id: str, request: dict | None = None) -> dict:
         request = request or {}
+        return self._dispatch_verified(run_id, node_id, request)
+
+    def _resolve_evidence(self, db, run: dict, node: dict, request: dict) -> dict:
+        refs = request.get('evidenceRefs') or request.get('evidence_refs') or {}
+        call_ids = refs.get('callIds') or refs.get('call_ids') or request.get('callIds') or request.get('call_ids') or []
+        artifact_ids = refs.get('artifactIds') or refs.get('artifact_ids') or request.get('artifactIds') or request.get('artifact_ids') or []
+        call_ids = [str(value) for value in call_ids if value]
+        artifact_ids = [str(value) for value in artifact_ids if value]
+        calls = []
+        verified_artifacts = []
+        for call_id in call_ids:
+            call = db.get_tool_call_by_call_id(call_id)
+            if not call or call.get('status') not in {'completed', 'failed'}:
+                continue
+            call_project = str(call.get('project_id') or '')
+            if not call_project and call.get('session_id'):
+                session = db.get_session(str(call.get('session_id')))
+                call_project = str((session or {}).get('project_id') or '')
+            if call_project != run['projectId']:
+                continue
+            calls.append(call)
+        for artifact_id in artifact_ids:
+            artifact = db.get_artifact(artifact_id)
+            if not artifact:
+                continue
+            owner = db.get_tool_call_by_call_id(str(artifact.get('call_id') or '')) if artifact.get('call_id') else None
+            if owner and owner.get('status') == 'completed':
+                owner_project = str(owner.get('project_id') or '')
+                if not owner_project and owner.get('session_id'):
+                    session = db.get_session(str(owner.get('session_id')))
+                    owner_project = str((session or {}).get('project_id') or '')
+                if owner_project == run['projectId']:
+                    verified_artifacts.append(artifact)
+                    if all(item.get('call_id') != owner.get('call_id') for item in calls):
+                        calls.append(owner)
+        failed = [call for call in calls if call.get('status') == 'failed']
+        completed = [call for call in calls if call.get('status') == 'completed']
+        outcome = 'negative' if failed else 'positive' if completed or verified_artifacts else 'neutral'
+        evidence_ids = sorted({
+            *(f'call:{call.get("call_id")}' for call in calls),
+            *(f'artifact:{item.get("artifact_id")}' for item in verified_artifacts),
+        })
+        return {
+            'outcome': outcome, 'calls': calls, 'artifacts': verified_artifacts,
+            'callIds': [call.get('call_id') for call in calls],
+            'artifactIds': [item.get('artifact_id') for item in verified_artifacts],
+            'evidenceIds': evidence_ids,
+        }
+
+    def _dispatch_verified(self, run_id: str, node_id: str, request: dict) -> dict:
         with get_db() as db:
             run = db.get_research_run(run_id)
             node = db.get_research_node(node_id)
             if not run or not node:
                 raise KeyError(node_id)
-            requested_status = str(request.get('status') or '').lower()
-            if requested_status in {'running', 'pending', 'needs_evidence'} or ('success' not in request and 'status' not in request):
+            if node.get('runId') != run_id or node.get('projectId') != run.get('projectId'):
+                raise ValueError('Research node does not belong to the requested run')
+            evidence = self._resolve_evidence(db, run, node, request)
+            if evidence['outcome'] == 'neutral':
                 experiment_id = request.get('experimentId') or f'exp-{uuid.uuid4().hex[:10]}'
-                insight = request.get('insight') or 'Validation dispatched; awaiting tool evidence before scoring or memory promotion.'
+                insight = request.get('insight') or 'Validation is awaiting server-verified tool or artifact evidence.'
                 experiment = db.save_research_experiment({
-                    'experimentId': experiment_id,
-                    'runId': run_id,
-                    'nodeId': node_id,
-                    'projectId': run['projectId'],
-                    'status': 'running',
-                    'toolCalls': request.get('toolCalls') or [],
-                    'metrics': request.get('metrics') or {},
-                    'artifactIds': request.get('artifactIds') or [],
-                    'insight': insight,
-                    'error': request.get('error') or '',
-                    'metadata': {'mode': run.get('mode'), 'source': 'research_dispatch', 'requiresEvidence': True},
+                    'experimentId': experiment_id, 'runId': run_id, 'nodeId': node_id,
+                    'projectId': run['projectId'], 'status': 'running', 'toolCalls': [],
+                    'metrics': {}, 'artifactIds': [], 'insight': insight,
+                    'metadata': {'source': 'research_dispatch', 'requiresEvidence': True, 'verifiedEvidence': False},
                 })
                 updated = db.save_research_node({
-                    **node,
-                    'status': 'running',
-                    'score': float(node.get('score') or 0.0),
-                    'evidence': {'insight': insight, 'experimentId': experiment_id, 'requiresEvidence': True},
-                    'metadata': {**(node.get('metadata') or {}), 'lastExperimentId': experiment_id, 'requiresEvidence': True},
+                    **node, 'status': 'pending_evidence',
+                    'evidence': {'experimentId': experiment_id, 'requiresEvidence': True},
+                    'metadata': {**(node.get('metadata') or {}), 'requiresEvidence': True, 'lastExperimentId': experiment_id},
                 })
                 return {'runId': run_id, 'node': updated, 'experiment': experiment, 'memory': None, 'requiresEvidence': True}
-            success = bool(request.get('success', request.get('status') not in {'failed', 'error'}))
-            score = float(request.get('score', 0.75 if success else 0.15))
-            insight = request.get('insight') or (
-                'Draft validation supports this route; promote to best-practice candidate after confirmed execution.'
-                if success else
-                'This route failed or conflicts with available evidence; avoid repeating the same parameters without a new reason.'
-            )
-            artifact_ids = request.get('artifactIds') or []
-            has_execution_evidence = bool(artifact_ids or request.get('toolCalls') or request.get('metrics'))
-            status = 'validated' if success and has_execution_evidence else 'pending_evidence' if success else 'failed'
+
+            success = evidence['outcome'] == 'positive'
+            score = 0.75 if success else 0.15
+            insight = request.get('insight') or ('Verified execution supports this route.' if success else 'Verified execution failed; avoid repeating unchanged parameters.')
             experiment_id = request.get('experimentId') or f'exp-{uuid.uuid4().hex[:10]}'
             experiment = db.save_research_experiment({
-                'experimentId': experiment_id,
-                'runId': run_id,
-                'nodeId': node_id,
-                'projectId': run['projectId'],
-                'status': 'completed' if success else 'failed',
-                'toolCalls': request.get('toolCalls') or [],
-                'metrics': request.get('metrics') or {'score': score, 'metric': run.get('metric')},
-                'artifactIds': artifact_ids,
-                'insight': insight,
-                'error': request.get('error') or '',
-                'metadata': {'mode': run.get('mode'), 'source': 'research_dispatch'},
+                'experimentId': experiment_id, 'runId': run_id, 'nodeId': node_id,
+                'projectId': run['projectId'], 'status': 'completed' if success else 'failed',
+                'toolCalls': evidence['callIds'], 'metrics': {'score': score, 'derived': True},
+                'artifactIds': evidence['artifactIds'], 'insight': insight,
+                'error': '' if success else 'Verified tool failure',
+                'metadata': {
+                    'source': 'research_dispatch', 'verifiedEvidence': True,
+                    'evidenceIds': evidence['evidenceIds'], 'outcome': evidence['outcome'],
+                },
             })
-            memory_type = 'research_insight_positive' if success else 'research_insight_negative'
+            memory_type = 'research_best_candidate' if success else 'research_insight_negative'
             memory = db.upsert_project_memory(
-                run['projectId'],
-                memory_type,
-                ('Positive insight: ' if success else 'Failed attempt: ') + (node.get('title') or node_id),
-                (
-                    f'Hypothesis: {node.get("hypothesis")}\n'
-                    f'Insight: {insight}\n'
-                    f'Score: {score}\n'
-                    f'Artifacts: {artifact_ids}'
-                ),
+                run['projectId'], memory_type,
+                ('Best-practice candidate: ' if success else 'Verified failed attempt: ') + (node.get('title') or node_id),
+                f'Hypothesis: {node.get("hypothesis")}\nInsight: {insight}\nScore: {score}\nEvidence: {evidence["evidenceIds"]}',
                 {
-                    'tier': 'procedural',
-                    'source': 'research_node',
-                    'researchRunId': run_id,
-                    'nodeId': node_id,
-                    'experimentId': experiment_id,
-                    'artifactIds': artifact_ids,
-                    'score': score,
-                    'metric': run.get('metric') or '',
-                    'confidence': 0.78 if success and has_execution_evidence else 0.64 if success else 0.74,
-                    'status': 'active' if (not success or has_execution_evidence) else 'draft',
+                    'tier': 'procedural', 'source': 'research_node', 'researchRunId': run_id,
+                    'nodeId': node_id, 'experimentId': experiment_id,
+                    'artifactIds': evidence['artifactIds'], 'score': score,
+                    'confidence': 0.62 if success else 0.68, 'status': 'active',
                     'evidenceKind': 'positive' if success else 'negative',
                 },
                 memory_id=f'research-insight-{node_id}',
             )
-            node_memory_ids = list(node.get('memoryIds') or [])
-            if memory['memoryId'] not in node_memory_ids:
-                node_memory_ids.append(memory['memoryId'])
-            updated = db.save_research_node({
-                **node,
-                'status': status,
-                'score': score,
-                'evidence': {'insight': insight, 'experimentId': experiment_id},
-                'artifactIds': artifact_ids,
-                'memoryIds': node_memory_ids,
-                'metadata': {**(node.get('metadata') or {}), 'lastExperimentId': experiment_id},
-            })
-            try:
-                from .agent_suggestions import update_belief_after_dispatch
-                update_belief_after_dispatch(run['projectId'], run_id, node_id, success, score, insight)
-            except Exception as _be:
-                logger.warning('Belief update failed for node %s: %s', node_id, _be)
-            if success and score >= 0.6 and has_execution_evidence:
-                db.save_research_run({**run, 'bestNodeId': node_id, 'status': 'active'})
-                best = db.upsert_project_memory(
-                    run['projectId'],
-                    'research_best_practice',
-                    f'Best-practice candidate: {node.get("title") or node_id}',
-                    (
-                        f'For objective "{run.get("objective")}", current best route is: {node.get("hypothesis")}.\n'
-                        f'Use this as a draft best practice until final validation. Evidence: {insight}'
-                    ),
-                    {
-                        'tier': 'procedural',
-                        'source': 'research_node',
-                        'researchRunId': run_id,
-                        'nodeId': node_id,
-                        'experimentId': experiment_id,
-                        'artifactIds': artifact_ids,
-                        'score': score,
-                        'metric': run.get('metric') or '',
-                        'confidence': 0.82,
-                        'status': 'active',
-                        'evidenceKind': 'positive',
-                    },
-                    memory_id=f'research-best-{run_id}',
+            for evidence_id in evidence['evidenceIds']:
+                kind, ref = evidence_id.split(':', 1)
+                db.add_memory_evidence(
+                    evidence_id=f'research-{run_id}-{node_id}-{evidence_id}',
+                    memory_id=memory['memoryId'], project_id=run['projectId'],
+                    call_id=ref if kind == 'call' else '', artifact_id=ref if kind == 'artifact' else '',
+                    experiment_id=experiment_id, outcome=evidence['outcome'],
                 )
+            verified_by_evidence: dict[tuple[str, ...], dict] = {}
+            for exp in db.list_research_experiments(run_id, node_id=node_id):
+                meta = exp.get('metadata') or {}
+                evidence_key = tuple(sorted(str(value) for value in (meta.get('evidenceIds') or []) if value))
+                if exp.get('status') == 'completed' and meta.get('verifiedEvidence') and evidence_key:
+                    verified_by_evidence[evidence_key] = exp
+            verified_positive = list(verified_by_evidence.values())
+            status = 'validated' if success else 'failed'
+            updated = db.save_research_node({
+                **node, 'status': status, 'score': score,
+                'evidence': {'insight': insight, 'experimentId': experiment_id, 'evidenceIds': evidence['evidenceIds']},
+                'artifactIds': evidence['artifactIds'],
+                'memoryIds': list(dict.fromkeys([*(node.get('memoryIds') or []), memory['memoryId']])),
+                'metadata': {**(node.get('metadata') or {}), 'lastExperimentId': experiment_id, 'requiresEvidence': False},
+            })
+            if success and len(verified_positive) >= 2:
+                best = db.upsert_project_memory(
+                    run['projectId'], 'research_best_practice',
+                    f'Best practice: {node.get("title") or node_id}',
+                    f'For objective "{run.get("objective")}": {node.get("hypothesis")}\nEvidence: {len(verified_positive)} independent verified experiments.',
+                    {
+                        'tier': 'procedural', 'source': 'research_node', 'researchRunId': run_id,
+                        'nodeId': node_id, 'score': score, 'confidence': 0.82,
+                        'status': 'active', 'evidenceKind': 'positive',
+                        'verifiedExperimentCount': len(verified_positive),
+                    }, memory_id=f'research-best-{run_id}',
+                )
+                for exp in verified_positive:
+                    db.add_memory_evidence(
+                        evidence_id=f'best-{run_id}-{exp["experimentId"]}',
+                        memory_id=best['memoryId'], project_id=run['projectId'],
+                        experiment_id=exp['experimentId'], outcome='positive',
+                    )
+                db.save_research_run({**run, 'bestNodeId': node_id, 'status': 'active'})
                 memory = best
+            if not success:
+                best_practices = [
+                    item for item in db.list_project_memories(run['projectId'], source='research_node', limit=80)
+                    if item.get('memoryType') == 'research_best_practice'
+                ]
+                for best_practice in best_practices:
+                    conflict = db.upsert_project_memory(
+                        run['projectId'], 'research_conflict', 'Verified knowledge conflict',
+                        f'Negative evidence for {node.get("title") or node_id} conflicts with {best_practice.get("title")}.',
+                        {
+                            'tier': 'procedural', 'source': 'research_conflict',
+                            'researchRunId': run_id, 'confidence': 0.72,
+                            'status': 'active', 'evidenceKind': 'negative',
+                            'conflictsWith': best_practice.get('memoryId'),
+                        },
+                        memory_id=f'conflict-{run_id}-{node_id}-{best_practice.get("memoryId")}',
+                    )
+                    for evidence_id in evidence['evidenceIds']:
+                        kind, ref = evidence_id.split(':', 1)
+                        db.add_memory_evidence(
+                            evidence_id=f'{conflict["memoryId"]}-{evidence_id}',
+                            memory_id=conflict['memoryId'], project_id=run['projectId'],
+                            call_id=ref if kind == 'call' else '', artifact_id=ref if kind == 'artifact' else '',
+                            experiment_id=experiment_id, outcome='negative',
+                        )
+            return {'runId': run_id, 'node': updated, 'experiment': experiment, 'memory': memory, 'requiresEvidence': False}
 
-        # Arbor-style: inline conflict detection against best practices
-        if not success:
-            try:
-                with get_db() as db:
-                    _all_mems = db.list_project_memories(run['projectId'], source='research_node', limit=80)
-                    for _bp in _all_mems:
-                        if _bp.get('memoryType') == 'research_best_practice' and float((_bp.get('metadata') or {}).get('score', 0)) >= 0.6:
-                            _conf = float((_bp.get('metadata') or {}).get('confidence', 0.5))
-                            if _conf >= 0.7:
-                                db.upsert_project_memory(
-                                    run['projectId'], 'note', 'Knowledge conflict detected',
-                                    'Result conflicts with best practice: %s (conf=%.2f)' % (_bp.get('title', ''), _conf),
-                                    {'tier': 'explicit', 'source': 'research_conflict', 'researchRunId': run_id,
-                                     'confidence': 0.9, 'status': 'active', 'evidenceKind': 'neutral'},
-                                    memory_id='conflict-%s-%s' % (run_id, uuid.uuid4().hex[:6]),
-                                )
-            except Exception as _cd:
-                logger.warning('Conflict detection failed: %s', _cd)
-
-        return {'runId': run_id, 'node': updated, 'experiment': experiment, 'memory': memory}
+    def complete(self, run_id: str) -> dict:
+        bundle = self.get_run_bundle(run_id)
+        run = bundle['run']
+        hypotheses = [
+            node for node in bundle['nodes']
+            if (node.get('metadata') or {}).get('kind') == 'hypothesis'
+        ]
+        pending = [
+            node for node in hypotheses
+            if node.get('status') in {'pending', 'running', 'pending_evidence'}
+        ]
+        verified_positive = [
+            exp for exp in bundle['experiments']
+            if exp.get('status') == 'completed'
+            and (exp.get('metadata') or {}).get('verifiedEvidence')
+        ]
+        if pending:
+            raise ValueError(f'{len(pending)} research node(s) still require evaluation')
+        if not verified_positive:
+            raise ValueError('At least one server-verified positive experiment is required')
+        with get_db() as db:
+            return db.save_research_run({**run, 'status': 'completed'})
 
     def report(self, run_id: str) -> dict:
         bundle = self.get_run_bundle(run_id)
@@ -334,6 +390,11 @@ class ResearchRuntime:
         md_path.write_text(markdown, encoding='utf-8')
         html_path.write_text(self._render_html(run, markdown), encoding='utf-8')
         summary = self._summary(run, nodes, experiments)
+        verified_positive = [
+            exp for exp in experiments
+            if exp.get('status') == 'completed' and (exp.get('metadata') or {}).get('verifiedEvidence')
+        ]
+        is_final = run.get('status') == 'completed' and bool(verified_positive)
         with get_db() as db:
             memory = db.upsert_project_memory(
                 run['projectId'],
@@ -345,10 +406,11 @@ class ResearchRuntime:
                     'source': 'research_report',
                     'researchRunId': run_id,
                     'artifactIds': [str(md_path), str(html_path)],
-                    'confidence': 0.86,
-                    'status': 'active',
-                    'evidenceKind': 'positive',
+                    'confidence': 0.86 if is_final else 0.35,
+                    'status': 'active' if is_final else 'draft',
+                    'evidenceKind': 'positive' if is_final else 'neutral',
                     'metric': run.get('metric') or '',
+                    'reportStage': 'final' if is_final else 'draft',
                 },
                 memory_id=f'research-final-{run_id}',
             )
@@ -363,6 +425,7 @@ class ResearchRuntime:
             })
         return {
             'runId': run_id,
+            'status': 'final' if is_final else 'draft',
             'artifact': {'id': artifact_id, 'name': 'research_report.html', 'type': 'html', 'path': str(html_path), 'size': html_path.stat().st_size, 'modifiedAt': _now_ms()},
             'memory': memory,
         }

@@ -19,9 +19,13 @@
     "dev:backend:win": "powershell -ExecutionPolicy Bypass -File scripts/run-backend.ps1",
     "start:backend": "./scripts/run-backend.sh",
     "start:backend:win": "powershell -ExecutionPolicy Bypass -File scripts/run-backend.ps1",
+    "runtime:python": "./scripts/build-python-runtime.sh",
     "build:electron-ts": "tsc -p electron-app/tsconfig.main.json && tsc -p electron-app/tsconfig.preload.json",
     "build:renderer": "vite build",
     "build": "npm run build:electron-ts && npm run build:renderer",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "pack": "npm run build && electron-builder --dir",
     "preview": "vite preview",
     "doctor": "./scripts/doctor.sh",
     "doctor:win": "powershell -ExecutionPolicy Bypass -File scripts/doctor.ps1",
@@ -47,8 +51,31 @@
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.0",
     "electron": "^42.4.1",
+    "electron-builder": "^26.15.3",
     "typescript": "^5.6.0",
     "vite": "^6.0.0",
+    "vitest": "^3.2.7",
     "wait-on": "^8.0.0"
+  },
+  "build": {
+    "appId": "com.matgen.app",
+    "productName": "MatGen",
+    "icon": "./build/icon.png",
+    "directories": { "output": "release" },
+    "files": ["package.json", "electron-app/dist/**/*"],
+    "extraResources": [
+      { "from": "backend", "to": "backend", "filter": ["**/*", "!**/__pycache__/**", "!**/*.pyc", "!**/.pytest_cache/**"] },
+      { "from": "dist-renderer", "to": "dist-renderer" },
+      { "from": "vendor/urania", "to": "urania", "filter": ["**/*"] },
+      { "from": "urania-extensions", "to": "urania-extensions", "filter": ["**/*"] },
+      { "from": "vendor/python-runtime", "to": "python", "filter": ["**/*"] },
+      { "from": "vendor/raspa3", "to": "raspa3", "filter": ["**/*"] },
+      { "from": "vendor/pacmof", "to": "pacmof", "filter": ["**/*", "!**/__pycache__/**", "!**/*.pyc"] },
+      { "from": "vendor/theory-workflow", "to": "theory-workflow", "filter": ["**/*"] },
+      { "from": "scripts", "to": "scripts", "filter": ["*.sh", "*.ps1"] }
+    ],
+    "mac": { "category": "public.app-category.productivity", "icon": "./build/icon.icns", "target": ["dir"] },
+    "win": { "icon": "./build/icon.ico", "target": ["dir"] },
+    "asar": true
   }
 }
