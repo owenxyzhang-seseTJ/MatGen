@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "px-mof"
+version = "0.4.0"
+description = "Enumerate periodic MOF candidates from a metal and organic linkers"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "scipy>=1.10", "ase>=3.23", "rdkit>=2024.3"]
+license-files = ["PORMAKE_LICENSE.md"]
+
+[project.optional-dependencies]
+diff = ["jax>=0.4.30"]
+test = ["pytest>=8", "gemmi>=0.6"]
+
+[project.scripts]
+px-mof = "pxmof.cli:main"
+
+[tool.setuptools.package-data]
+pxmof = ["data/*.xyz", "data/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

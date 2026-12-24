@@ -1,0 +1,32 @@
+{
+  "BPDC": "O=C(O)c1ccc(-c2ccc(C(=O)O)cc2)cc1",
+  "BPyDC": "O=C(O)c1ccnc(-c2nccc(C(=O)O)c2)c1",
+  "NDC": "O=C(O)c1ccc2cc(C(=O)O)ccc2c1",
+  "AZO": "O=C(O)c1ccc(/N=N/c2ccc(C(=O)O)cc2)cc1",
+  "DPA": "O=C(O)c1ccc(C#Cc2ccc(C(=O)O)cc2)cc1",
+  "STB": "O=C(O)c1ccc(/C=C/c2ccc(C(=O)O)cc2)cc1",
+  "TPDC": "O=C(O)c1ccc(-c2ccc(-c3ccc(C(=O)O)cc3)cc2)cc1",
+  "BTD": "O=C(O)c1ccc(-c2ccc(-c3ccc(C(=O)O)cc3)c3nsnc23)cc1",
+  "F4BP": "O=C(O)c1c(F)cc(-c2cc(F)c(C(=O)O)c(F)c2)cc1F",
+  "NH2BP": "Nc1cc(-c2ccc(C(=O)O)cc2)ccc1C(=O)O",
+  "TATB": "O=C(O)c1ccc(-c2nc(-c3ccc(C(=O)O)cc3)nc(-c3ccc(C(=O)O)cc3)n2)cc1",
+  "BTB": "O=C(O)c1ccc(-c2cc(-c3ccc(C(=O)O)cc3)cc(-c3ccc(C(=O)O)cc3)c2)cc1",
+  "TCPP_free": "O=C(O)c1ccc(-c2c3ccc([nH]3)c(-c3ccc(C(=O)O)cc3)c3ccc(n3)c(-c3ccc(C(=O)O)cc3)c3ccc([nH]3)c(-c3ccc(C(=O)O)cc3)c3ccc2n3)cc1",
+  "BDC": "O=C(O)c1ccc(C(=O)O)cc1",
+  "BIPY": {
+    "smiles": "n1ccc(-c2ccncc2)cc1",
+    "mode": "pyridyl"
+  },
+  "BPE": {
+    "smiles": "n1ccc(/C=C/c2ccncc2)cc1",
+    "mode": "pyridyl"
+  },
+  "DABCO": {
+    "smiles": "C1CN2CCN1CC2",
+    "mode": "amine"
+  },
+  "BTDC": "O=C(O)c1ccc(-c2ccc(C(=O)O)s2)s1",
+  "TDC": "O=C(O)c1ccc(C(=O)O)s1",
+  "TTDC": "O=C(O)c1cc2sc(C(=O)O)cc2s1",
+  "BTC": "O=C(O)c1cc(C(=O)O)cc(C(=O)O)c1"
+}

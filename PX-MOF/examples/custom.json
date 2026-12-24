@@ -1,0 +1,6 @@
+{
+  "metal":"Cu",
+  "ligands":{"linker":"O=C(O)c1ccc(-c2ccc(C(=O)O)cc2)cc1"},
+  "dims":[2],
+  "max_nodes":1
+}
