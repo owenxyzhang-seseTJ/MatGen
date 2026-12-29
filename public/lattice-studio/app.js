@@ -1969,196 +1969,97 @@ function buildStyle(color, overrides = {}) {
   const bondRadius = Number(overrides.bondRadius ?? controls.bondRadius.value);
   const profile = materialProfile(overrides.materialPreset ?? controls.materialPreset.value);
   const styleMode = overrides.stylePreset ?? controls.stylePreset.value;
-  const pastelColor = brightenColor(color, 0.26);
-  const candyColor = mixColors(brightenColor(color, 0.18), "#ffd7ea", 0.12);
-  const ghostColor = brightenColor(color, 0.48);
-  const deepColor = deepenColor(color, 0.14);
-  const inkColor = deepenColor(color, 0.34);
-  const porcelainColor = brightenColor(color, 0.08);
-  const toyColor = mixColors(brightenColor(color, 0.12), "#ffe3a8", 0.1);
+  if (typeof color !== "string") parseHexColor(color);
+  const sphere = (color, scale, opacity) => ({ color, scale, opacity });
+  const stick = (color, radius, opacity) => ({ color, radius, opacity });
 
   if (styleMode === "pymol-premium") {
     return {
-      sphere: {
-        color: porcelainColor,
-        scale: atomScale * 0.82 * profile.sphereScale,
-        opacity: 1,
-      },
-      stick: {
-        color: deepenColor(color, 0.06),
-        radius: bondRadius * 1.18,
-        opacity: 0.98,
-      },
+      sphere: sphere(brightenColor(color, 0.08), atomScale * 0.82 * profile.sphereScale, 1),
+      stick: stick(deepenColor(color, 0.06), bondRadius * 1.18, 0.98),
     };
   }
 
   if (styleMode === "editorial-ink") {
+    const inkColor = deepenColor(color, 0.34);
     return {
-      sphere: {
-        color: brightenColor(color, 0.18),
-        scale: Math.max(0.16, atomScale * 0.52 * profile.sphereScale),
-        opacity: 1,
-      },
-      stick: {
-        color: inkColor,
-        radius: Math.max(0.04, bondRadius * 0.88),
-        opacity: 0.92,
-      },
-      line: {
-        color: brightenColor(inkColor, 0.12),
-        opacity: 0.22,
-      },
+      sphere: sphere(brightenColor(color, 0.18), Math.max(0.16, atomScale * 0.52 * profile.sphereScale), 1),
+      stick: stick(inkColor, Math.max(0.04, bondRadius * 0.88), 0.92),
+      line: { color: brightenColor(inkColor, 0.12), opacity: 0.22 },
     };
   }
 
   if (styleMode === "spacefill") {
     return {
-      sphere: {
-        color,
-        scale: atomScale * 1.18 * profile.sphereScale,
-        opacity: profile.sphereOpacity,
-      },
+      sphere: sphere(color, atomScale * 1.18 * profile.sphereScale, profile.sphereOpacity),
     };
   }
 
   if (styleMode === "sticks") {
     return {
-      stick: {
-        color,
-        radius: bondRadius * 1.08,
-        opacity: profile.stickOpacity,
-      },
+      stick: stick(color, bondRadius * 1.08, profile.stickOpacity),
     };
   }
 
   if (styleMode === "licorice") {
     return {
-      stick: {
-        color: deepColor,
-        radius: bondRadius * 1.35,
-        opacity: Math.min(1, profile.stickOpacity + 0.08),
-      },
-      sphere: {
-        color,
-        scale: Math.max(0.18, atomScale * 0.22),
-        opacity: 1,
-      },
+      stick: stick(deepenColor(color, 0.14), bondRadius * 1.35, Math.min(1, profile.stickOpacity + 0.08)),
+      sphere: sphere(color, Math.max(0.18, atomScale * 0.22), 1),
     };
   }
 
   if (styleMode === "candy") {
+    const candyColor = mixColors(brightenColor(color, 0.18), "#ffd7ea", 0.12);
     return {
-      sphere: {
-        color: candyColor,
-        scale: atomScale * 0.92 * profile.sphereScale,
-        opacity: Math.min(1, profile.sphereOpacity),
-      },
-      stick: {
-        color: brightenColor(color, 0.1),
-        radius: bondRadius * 1.12,
-        opacity: Math.min(1, profile.stickOpacity + 0.04),
-      },
+      sphere: sphere(candyColor, atomScale * 0.92 * profile.sphereScale, Math.min(1, profile.sphereOpacity)),
+      stick: stick(brightenColor(color, 0.1), bondRadius * 1.12, Math.min(1, profile.stickOpacity + 0.04)),
     };
   }
 
   if (styleMode === "cartoon-pop") {
     return {
-      sphere: {
-        color: pastelColor,
-        scale: atomScale * 1.08 * profile.sphereScale,
-        opacity: 1,
-      },
-      stick: {
-        color: brightenColor(color, 0.2),
-        radius: bondRadius * 1.25,
-        opacity: 0.96,
-      },
+      sphere: sphere(brightenColor(color, 0.26), atomScale * 1.08 * profile.sphereScale, 1),
+      stick: stick(brightenColor(color, 0.2), bondRadius * 1.25, 0.96),
     };
   }
 
   if (styleMode === "toybox") {
+    const toyColor = mixColors(brightenColor(color, 0.12), "#ffe3a8", 0.1);
     return {
-      sphere: {
-        color: toyColor,
-        scale: atomScale * 1.18 * profile.sphereScale,
-        opacity: 1,
-      },
-      stick: {
-        color: brightenColor(color, 0.16),
-        radius: bondRadius * 1.42,
-        opacity: 1,
-      },
+      sphere: sphere(toyColor, atomScale * 1.18 * profile.sphereScale, 1),
+      stick: stick(brightenColor(color, 0.16), bondRadius * 1.42, 1),
     };
   }
 
   if (styleMode === "ghost") {
     return {
-      sphere: {
-        color: ghostColor,
-        scale: atomScale * 1.02 * profile.sphereScale,
-        opacity: Math.min(0.48, profile.sphereOpacity * 0.62),
-      },
-      stick: {
-        color: brightenColor(color, 0.36),
-        radius: bondRadius * 0.96,
-        opacity: Math.min(0.34, profile.stickOpacity * 0.5),
-      },
+      sphere: sphere(brightenColor(color, 0.48), atomScale * 1.02 * profile.sphereScale, Math.min(0.48, profile.sphereOpacity * 0.62)),
+      stick: stick(brightenColor(color, 0.36), bondRadius * 0.96, Math.min(0.34, profile.stickOpacity * 0.5)),
     };
   }
 
   if (styleMode === "crystal-lattice") {
     return {
-      sphere: {
-        color,
-        scale: Math.max(0.16, atomScale * 0.58 * profile.sphereScale),
-        opacity: 1,
-      },
-      stick: {
-        color: brightenColor(color, 0.1),
-        radius: Math.max(0.045, bondRadius * 0.72),
-        opacity: 0.9,
-      },
-      line: {
-        color: brightenColor(color, 0.14),
-        opacity: 0.5,
-      },
+      sphere: sphere(color, Math.max(0.16, atomScale * 0.58 * profile.sphereScale), 1),
+      stick: stick(brightenColor(color, 0.1), Math.max(0.045, bondRadius * 0.72), 0.9),
+      line: { color: brightenColor(color, 0.14), opacity: 0.5 },
     };
   }
 
   if (styleMode === "wire") {
     return {
-      stick: {
-        color,
-        radius: Math.max(0.06, bondRadius * 0.55),
-        opacity: 0.82,
-      },
-      sphere: {
-        color,
-        scale: Math.max(0.16, atomScale * 0.3),
-        opacity: 0.98,
-      },
+      stick: stick(color, Math.max(0.06, bondRadius * 0.55), 0.82),
+      sphere: sphere(color, Math.max(0.16, atomScale * 0.3), 0.98),
     };
   }
 
   if (styleMode === "line") {
-    return {
-      line: {
-        color,
-      },
-    };
+    return { line: { color } };
   }
 
   return {
-    sphere: {
-      color,
-      scale: atomScale * profile.sphereScale,
-      opacity: profile.sphereOpacity,
-    },
-    stick: {
-      color,
-      radius: bondRadius,
-      opacity: profile.stickOpacity,
-    },
+    sphere: sphere(color, atomScale * profile.sphereScale, profile.sphereOpacity),
+    stick: stick(color, bondRadius, profile.stickOpacity),
   };
 }
 
@@ -2627,42 +2528,22 @@ function showingCifStructuralUnit() {
 }
 
 function applyHydrogenVisibility() {
-  if (controls.showHydrogens.checked) return;
-
-  viewer.setStyle(
-    { elem: "H" },
-    {
-      sphere: { hidden: true },
-      stick: { hidden: true },
-      line: { hidden: true },
-      cross: { hidden: true },
-    },
-  );
+  applyHydrogenVisibilityToModel(viewer);
 }
 
 function applyUnitCell(model) {
   if (!state.isCrystal || !controls.showUnitCell.checked) return;
 
+  const axisStyle = (color) => ({ color, radius: 0.06, midpos: -0.7 });
+  const labelStyle = (fontColor) => ({ fontColor, showBackground: false, inFront: true });
   viewer.addUnitCell(model, {
     box: { color: "#8ea1bc", dashed: true, dashLength: 0.18 },
-    astyle: { color: "#ff6b6b", radius: 0.06, midpos: -0.7 },
-    bstyle: { color: "#57c878", radius: 0.06, midpos: -0.7 },
-    cstyle: { color: "#5498ff", radius: 0.06, midpos: -0.7 },
-    alabelstyle: {
-      fontColor: "#d85a5a",
-      showBackground: false,
-      inFront: true,
-    },
-    blabelstyle: {
-      fontColor: "#42a65f",
-      showBackground: false,
-      inFront: true,
-    },
-    clabelstyle: {
-      fontColor: "#487ff1",
-      showBackground: false,
-      inFront: true,
-    },
+    astyle: axisStyle("#ff6b6b"),
+    bstyle: axisStyle("#57c878"),
+    cstyle: axisStyle("#5498ff"),
+    alabelstyle: labelStyle("#d85a5a"),
+    blabelstyle: labelStyle("#42a65f"),
+    clabelstyle: labelStyle("#487ff1"),
   });
 }
 
@@ -2707,7 +2588,7 @@ function pickPerpendicular(vector) {
 function effectiveBondOrder(aElement, bElement, distance, explicitOrder = 1) {
   if (explicitOrder && explicitOrder > 1) return explicitOrder;
 
-  const pair = [aElement, bElement].sort().join("-");
+  const pair = aElement < bElement ? aElement + "-" + bElement : bElement + "-" + aElement;
 
   if (pair === "C-C") {
     if (distance < 1.24) return 3;
@@ -2721,26 +2602,10 @@ function effectiveBondOrder(aElement, bElement, distance, explicitOrder = 1) {
     return 1;
   }
 
-  if (pair === "C-O") {
-    if (distance < 1.30) return 2;
-    return 1;
-  }
-
-  if (pair === "N-O") {
-    if (distance < 1.25) return 2;
-    return 1;
-  }
-
-  if (pair === "C-S") {
-    if (distance < 1.70) return 2;
-    return 1;
-  }
-
-  if (pair === "O-S") {
-    if (distance < 1.55) return 2;
-    return 1;
-  }
-
+  if (pair === "C-O") return distance < 1.30 ? 2 : 1;
+  if (pair === "N-O") return distance < 1.25 ? 2 : 1;
+  if (pair === "C-S") return distance < 1.70 ? 2 : 1;
+  if (pair === "O-S") return distance < 1.55 ? 2 : 1;
   return explicitOrder || 1;
 }
 
@@ -2808,94 +2673,67 @@ function completeMissingCifBonds(model) {
   state.completedBondCount = 0;
   if (state.format !== "cif" || !controls.completeCifBonds.checked) return;
 
-  const atoms = model.selectedAtoms({});
   const atomMap = new Map();
   const bondedPairs = new Set();
-
-  atoms.forEach((atom, index) => {
-    const atomIndex = atom.index ?? index;
-    atom.index = atomIndex;
+  const sites = [];
+  model.selectedAtoms({}).forEach((atom, index) => {
+    const id = atom.index ?? index;
+    atom.index = id;
     atom.bonds = Array.isArray(atom.bonds) ? atom.bonds : [];
     atom.bondOrder = Array.isArray(atom.bondOrder) ? atom.bondOrder : [];
-    atomMap.set(atomIndex, atom);
+    atomMap.set(id, atom);
+    atom.bonds.forEach((ref) => bondedPairs.add(id < ref ? `${id}-${ref}` : `${ref}-${id}`));
+
+    const element = normalizeElement(atom.elem || atom.atom);
+    if (canAutoCompleteCifAtom(element)) {
+      sites.push({ atom, index, element, x: Number(atom.x || 0), y: Number(atom.y || 0), z: Number(atom.z || 0) });
+    }
   });
 
-  atoms.forEach((atom, index) => {
-    const atomIndex = atom.index ?? index;
-    atom.bonds.forEach((ref) => {
-      const key = atomIndex < ref ? `${atomIndex}-${ref}` : `${ref}-${atomIndex}`;
-      bondedPairs.add(key);
-    });
-  });
-
+  // No accepted pair spans more than 2.9 Å on any axis. Preserve input order
+  // for non-finite positions and restore it for equal scores after the sweep.
+  const sweep = sites.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z));
+  if (sweep) sites.sort((a, b) => a.x - b.x);
   const candidates = [];
-  for (let i = 0; i < atoms.length; i += 1) {
-    const atomA = atoms[i];
-    const elementA = normalizeElement(atomA.elem || atomA.atom);
-    if (!canAutoCompleteCifAtom(elementA)) continue;
+  for (let i = 0; i < sites.length; i += 1) {
+    const left = sites[i];
+    for (let j = i + 1; j < sites.length; j += 1) {
+      const right = sites[j];
+      if (sweep && right.x - left.x > 2.9) break;
+      const a = left.index < right.index ? left : right;
+      const b = left.index < right.index ? right : left;
+      if (isMetalElement(a.element) && isMetalElement(b.element)) continue;
+      if (a.element === "H" && b.element === "H") continue;
 
-    for (let j = i + 1; j < atoms.length; j += 1) {
-      const atomB = atoms[j];
-      const elementB = normalizeElement(atomB.elem || atomB.atom);
-      if (!canAutoCompleteCifAtom(elementB)) continue;
-      if (isMetalElement(elementA) && isMetalElement(elementB)) continue;
-      if (elementA === "H" && elementB === "H") continue;
-
-      const indexA = atomA.index ?? i;
-      const indexB = atomB.index ?? j;
-      const pairKey = `${indexA}-${indexB}`;
-      if (bondedPairs.has(pairKey)) continue;
-
-      const dx = Number(atomA.x || 0) - Number(atomB.x || 0);
-      const dy = Number(atomA.y || 0) - Number(atomB.y || 0);
-      const dz = Number(atomA.z || 0) - Number(atomB.z || 0);
-      const distance = Math.hypot(dx, dy, dz);
-      if (distance < 0.55) continue;
-
-      const coordinationLike = isLikelyCoordinationPair(elementA, elementB);
-      const limit = coordinationLike
-        ? bondCompletionRadius(elementA) + bondCompletionRadius(elementB) + 0.78
-        : bondCompletionRadius(elementA) + bondCompletionRadius(elementB) + (elementA === "H" || elementB === "H" ? 0.2 : 0.48);
-      const hardCap = coordinationLike ? 2.9 : 2.3;
-      if (distance > limit || distance > hardCap) continue;
-
-      candidates.push({
-        a: atomA,
-        b: atomB,
-        key: pairKey,
-        order: 1,
-        coordinationLike,
-        score: distance / limit,
-      });
+      const distance = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+      if (distance < 0.55 || distance > 2.9) continue;
+      const coordination = isLikelyCoordinationPair(a.element, b.element);
+      if (!coordination && distance > 2.3) continue;
+      const padding = coordination ? 0.78 : (a.element === "H" || b.element === "H" ? 0.2 : 0.48);
+      const limit = bondCompletionRadius(a.element) + bondCompletionRadius(b.element) + padding;
+      if (distance > limit) continue;
+      const key = `${a.atom.index}-${b.atom.index}`;
+      if (!bondedPairs.has(key)) candidates.push({ a, b, key, coordination, score: distance / limit });
     }
   }
 
-  candidates.sort((left, right) => left.score - right.score);
+  candidates.sort((l, r) => l.score === r.score
+    ? l.a.index - r.a.index || l.b.index - r.b.index
+    : l.score - r.score);
+  for (const { a, b, key, coordination } of candidates) {
+    if (bondedPairs.has(key)) continue;
+    if (!coordination && (approximateCurrentValence(atomMap, a.atom) + 1 > maxValenceForElement(a.element) + 0.2 ||
+        approximateCurrentValence(atomMap, b.atom) + 1 > maxValenceForElement(b.element) + 0.2)) continue;
+    if (heavyNeighborCount(atomMap, a.atom) >= coordinationCap(a.element) ||
+        heavyNeighborCount(atomMap, b.atom) >= coordinationCap(b.element)) continue;
 
-  candidates.forEach((candidate) => {
-    if (bondedPairs.has(candidate.key)) return;
-
-    const elementA = normalizeElement(candidate.a.elem || candidate.a.atom);
-    const elementB = normalizeElement(candidate.b.elem || candidate.b.atom);
-    const valenceA = approximateCurrentValence(atomMap, candidate.a);
-    const valenceB = approximateCurrentValence(atomMap, candidate.b);
-    const neighborCountA = heavyNeighborCount(atomMap, candidate.a);
-    const neighborCountB = heavyNeighborCount(atomMap, candidate.b);
-
-    if (!candidate.coordinationLike) {
-      if (valenceA + candidate.order > maxValenceForElement(elementA) + 0.2) return;
-      if (valenceB + candidate.order > maxValenceForElement(elementB) + 0.2) return;
-    }
-
-    if (neighborCountA >= coordinationCap(elementA) || neighborCountB >= coordinationCap(elementB)) return;
-
-    candidate.a.bonds.push(candidate.b.index);
-    candidate.a.bondOrder.push(candidate.order);
-    candidate.b.bonds.push(candidate.a.index);
-    candidate.b.bondOrder.push(candidate.order);
-    bondedPairs.add(candidate.key);
+    a.atom.bonds.push(b.atom.index);
+    a.atom.bondOrder.push(1);
+    b.atom.bonds.push(a.atom.index);
+    b.atom.bondOrder.push(1);
+    bondedPairs.add(key);
     state.completedBondCount += 1;
-  });
+  }
 }
 
 function removeBondReference(atom, otherIndex) {
@@ -2960,12 +2798,12 @@ function getCarbonylNeighborProfile(parent, carbonNeighbor, atomMap) {
     if (!neighbor || Number(neighbor.index) === Number(parent.index)) return;
     const element = normalizeElement(neighbor.elem || neighbor.atom);
     if (!["O", "S", "N"].includes(element)) return;
-    const delta = subVectors(neighbor, carbon);
+    const distance = vectorLength(subVectors(neighbor, carbon));
     oxygenLike.push({
       atom: neighbor,
       element,
-      order: resolvedNeighborBondOrder("C", element, Math.hypot(delta.x, delta.y, delta.z), Number(orders[index] || 1)),
-      distance: Math.hypot(delta.x, delta.y, delta.z),
+      order: resolvedNeighborBondOrder("C", element, distance, Number(orders[index] || 1)),
+      distance,
     });
   });
 
@@ -2992,34 +2830,25 @@ function shouldAttachHydrogenToOxygen(parent, neighbors, atomMap) {
 
   const thisDistance = vectorLength(subVectors(parent, carbonNeighbor.atom));
   const longestDistance = Math.max(...sameFamily.map((entry) => entry.distance));
-  if (sameFamily.length >= 2 && thisDistance >= longestDistance - 0.03) {
-    return true;
-  }
-
-  return false;
+  return sameFamily.length >= 2 && thisDistance >= longestDistance - 0.03;
 }
 
 function computeMissingHydrogenCount(parent, neighbors, atomMap) {
   const element = normalizeElement(parent.elem || parent.atom);
   if (!["C", "N", "O", "S"].includes(element)) return 0;
 
-  const heavyNeighbors = neighbors.filter((entry) => entry.element !== "H");
-
-  if (["N", "O", "S"].includes(element) && heavyNeighbors.some((entry) => isMetalElement(entry.element))) {
-    return 0;
-  }
-
-  let targetValence = 0;
-  if (element === "C") targetValence = 4;
-  if (element === "N") targetValence = 3;
-  if (element === "O") targetValence = 2;
-  if (element === "S") targetValence = 2;
-
   let valence = 0;
-  neighbors.forEach((entry) => {
-    if (isMetalElement(entry.element)) return;
-    valence += entry.order;
-  });
+  let heavyCount = 0;
+  let heteroCount = 0;
+  for (const entry of neighbors) {
+    if (isMetalElement(entry.element)) {
+      if (element !== "C") return 0;
+    } else {
+      valence += entry.order;
+    }
+    if (entry.element !== "H") heavyCount += 1;
+    if (["N", "O", "S"].includes(entry.element)) heteroCount += 1;
+  }
 
   if (element === "O") {
     const oxygenDecision = shouldAttachHydrogenToOxygen(parent, neighbors, atomMap);
@@ -3029,16 +2858,12 @@ function computeMissingHydrogenCount(parent, neighbors, atomMap) {
     }
   }
 
-  if (element === "N" && valence > 3.2) targetValence = 4;
+  if (element === "C" && heavyCount >= 3 && heteroCount >= 2) return 0;
   if (element === "S" && valence > 2.4) return 0;
 
-  if (element === "C" && heavyNeighbors.length >= 3) {
-    const heteroHeavyCount = heavyNeighbors.filter((entry) => ["N", "O", "S"].includes(entry.element)).length;
-    if (heteroHeavyCount >= 2) {
-      return 0;
-    }
-  }
-
+  let targetValence = 2;
+  if (element === "C") targetValence = 4;
+  if (element === "N") targetValence = valence > 3.2 ? 4 : 3;
   return Math.max(0, Math.min(4, Math.floor(targetValence - valence + 0.12)));
 }
 
@@ -3177,15 +3002,12 @@ function generateAutoHydrogenDirections(parent, neighbors, existingVectors, atom
 
 function addAutoHydrogens(model, trackState = true) {
   if (!controls.autoAddHydrogens.checked) {
-    if (trackState) {
-      state.generatedHydrogenCount = 0;
-    }
+    if (trackState) state.generatedHydrogenCount = 0;
     return;
   }
 
   const atoms = model.selectedAtoms({});
   const atomMap = new Map();
-  const occupiedHydrogenSites = [];
   let maxIndex = atoms.length - 1;
 
   atoms.forEach((atom, arrayIndex) => {
@@ -3194,6 +3016,8 @@ function addAutoHydrogens(model, trackState = true) {
     atomMap.set(atomIndex, atom);
   });
 
+  // Only repeated indices need to share directions between parent records.
+  const sharedSites = atomMap.size === atoms.length ? null : new Map();
   const generatedAtoms = [];
 
   atoms.forEach((atom, arrayIndex) => {
@@ -3203,6 +3027,8 @@ function addAutoHydrogens(model, trackState = true) {
     const atomIndex = atom.index ?? arrayIndex;
     const bondRefs = Array.isArray(atom.bonds) ? atom.bonds : [];
     const bondOrders = Array.isArray(atom.bondOrder) ? atom.bondOrder : [];
+    const occupied = sharedSites?.get(atomIndex) || [];
+    sharedSites?.set(atomIndex, occupied);
     const neighbors = [];
     const neighborVectors = [];
 
@@ -3228,7 +3054,7 @@ function addAutoHydrogens(model, trackState = true) {
       neighborVectors.push(delta);
 
       if (neighborElement === "H") {
-        occupiedHydrogenSites.push({ parent: atomIndex, vector: normalizeVector(delta) });
+        occupied.push(normalizeVector(delta));
       }
     });
 
@@ -3240,22 +3066,14 @@ function addAutoHydrogens(model, trackState = true) {
 
     directions.forEach((direction) => {
       const unitDirection = normalizeVector(direction);
-      const tooCloseToExistingH = occupiedHydrogenSites.some((site) => {
-        if (site.parent !== atomIndex) return false;
-        const dot = site.vector.x * unitDirection.x + site.vector.y * unitDirection.y + site.vector.z * unitDirection.z;
-        return dot > 0.92;
-      });
-
-      if (tooCloseToExistingH) return;
+      if (!Number.isNaN(atomIndex) && occupied.some((v) => dotVectors(v, unitDirection) > 0.92)) return;
 
       maxIndex += 1;
-      const parentBonds = Array.isArray(atom.bonds) ? atom.bonds : [];
-      const parentBondOrders = Array.isArray(atom.bondOrder) ? atom.bondOrder : [];
-      atom.bonds = parentBonds;
-      atom.bondOrder = parentBondOrders;
-      atom.bonds.push(maxIndex);
-      atom.bondOrder.push(1);
-
+      atom.bonds = bondRefs;
+      atom.bondOrder = bondOrders;
+      bondRefs.push(maxIndex);
+      bondOrders.push(1);
+      occupied.push(unitDirection);
       generatedAtoms.push({
         elem: "H",
         serial: maxIndex + 1,
@@ -3266,18 +3084,11 @@ function addAutoHydrogens(model, trackState = true) {
         bonds: [atomIndex],
         bondOrder: [1],
       });
-
-      occupiedHydrogenSites.push({ parent: atomIndex, vector: unitDirection });
     });
   });
 
-  if (generatedAtoms.length) {
-    model.addAtoms(generatedAtoms);
-  }
-
-  if (trackState) {
-    state.generatedHydrogenCount = generatedAtoms.length;
-  }
+  if (generatedAtoms.length) model.addAtoms(generatedAtoms);
+  if (trackState) state.generatedHydrogenCount = generatedAtoms.length;
 }
 
 function applyModelStyles(model) {
@@ -4197,9 +4008,15 @@ function getIllustrationLightRig() {
   }
 }
 
-function getAtomIllustrationProfile(element, overrides = null) {
+function getAtomIllustrationProfile(element, overrides = null, styles = null) {
   const baseColor = overrides?.color || state.elementColors[element] || getDefaultColor(element);
-  const style = buildStyle(baseColor, overrides || {});
+  // An override can change radius or material even when the color is unchanged.
+  const cache = overrides ? null : styles;
+  let style = cache?.get(element);
+  if (!style) {
+    style = buildStyle(baseColor, overrides || {});
+    cache?.set(element, style);
+  }
   return {
     element,
     baseColor,
@@ -4228,27 +4045,30 @@ function getAtomIllustrationProfile(element, overrides = null) {
 
 function extractRenderableBaseAtoms() {
   if (!state.baseModel) return [];
-  const sourceAtoms = state.baseModel.selectedAtoms({});
-  return sourceAtoms
-    .map((atom, index) => ({
-      rawIndex: atom.index ?? index,
-      element: normalizeElement(atom.elem || atom.atom),
+  const visible = [];
+  state.baseModel.selectedAtoms({}).forEach((atom, index) => {
+    const rawIndex = atom.index ?? index;
+    const element = normalizeElement(atom.elem || atom.atom);
+    if (!element || (element === "H" && !controls.showHydrogens.checked)) return;
+    if (state.hiddenAtomIndices.has(rawIndex)) return;
+    visible.push({
+      rawIndex,
+      element,
       x: Number(atom.x || 0),
       y: Number(atom.y || 0),
       z: Number(atom.z || 0),
       bonds: Array.isArray(atom.bonds) ? [...atom.bonds] : [],
       bondOrder: Array.isArray(atom.bondOrder) ? [...atom.bondOrder] : [],
-    }))
-    .filter((atom) => atom.element && !state.hiddenAtomIndices.has(atom.rawIndex) && (controls.showHydrogens.checked || atom.element !== "H"))
-    .map((atom) => ({
-      ...atom,
-      selected: state.pickedAtomIndices.has(atom.rawIndex),
-      overrideAppearance: state.atomAppearanceOverrides.get(atom.rawIndex) || null,
-    }));
+      selected: state.pickedAtomIndices.has(rawIndex),
+      overrideAppearance: state.atomAppearanceOverrides.get(rawIndex) || null,
+    });
+  });
+  return visible;
 }
 
 function extractRenderableBaseBonds(baseAtoms) {
-  const indexLookup = new Map(baseAtoms.map((atom, index) => [atom.rawIndex, index]));
+  const indexLookup = new Map();
+  baseAtoms.forEach((atom, index) => indexLookup.set(atom.rawIndex, index));
   return collectBonds(baseAtoms, indexLookup);
 }
 
@@ -4303,13 +4123,10 @@ function buildReplicatedRenderableStructure() {
         const offset = cell
           ? fractToCartesian([ia, ib, ic], cell)
           : { x: 0, y: 0, z: 0 };
-        const atomIndexMap = new Map();
-
-        baseAtoms.forEach((atom, baseIndex) => {
-          const renderIndex = atoms.length;
-          atomIndexMap.set(baseIndex, renderIndex);
+        const start = atoms.length;
+        for (const atom of baseAtoms) {
           atoms.push({
-            renderIndex,
+            renderIndex: atoms.length,
             rawIndex: atom.rawIndex,
             element: atom.element,
             x: atom.x + offset.x,
@@ -4319,15 +4136,10 @@ function buildReplicatedRenderableStructure() {
             selected: atom.selected,
             overrideAppearance: atom.overrideAppearance,
           });
-        });
-
-        baseBonds.forEach((bond) => {
-          bonds.push({
-            a: atomIndexMap.get(bond.a),
-            b: atomIndexMap.get(bond.b),
-            order: bond.order,
-          });
-        });
+        }
+        for (const bond of baseBonds) {
+          bonds.push({ a: start + bond.a, b: start + bond.b, order: bond.order });
+        }
       }
     }
   }
@@ -4487,21 +4299,25 @@ function projectMeshScene(mesh, viewState, scale, width, height, color, opacity,
   return { triangles: triangles.sort((left, right) => left.depth - right.depth) };
 }
 
-function buildIllustrationScene() {
+function getIllustrationSize() {
+  const viewerElement = $("viewer");
+  return { width: viewerElement.clientWidth || 1200, height: viewerElement.clientHeight || 860 };
+}
+
+function buildIllustrationScene({ width, height } = getIllustrationSize()) {
   const structure = buildReplicatedRenderableStructure();
   if (!structure.atoms.length) {
     throw new Error("当前没有可渲染的结构。");
   }
 
-  const width = $("viewer").clientWidth || 1200;
-  const height = $("viewer").clientHeight || 860;
+  const styles = new Map();
   const rig = getIllustrationLightRig();
   const viewState = getCurrentViewState();
   const scale = Math.min(width, height) * 0.84 / viewState.distance;
 
   const projectedAtomsRaw = structure.atoms.map((atom) => {
     const projected = getProjectedPoint(atom, viewState, scale, width, height);
-    const visual = getAtomIllustrationProfile(atom.element, atom.overrideAppearance);
+    const visual = getAtomIllustrationProfile(atom.element, atom.overrideAppearance, styles);
     const radius = visual.sphere
       ? Math.max(2, getCovalentRadius(atom.element) * visual.sphere.scale * scale * projected.perspective)
       : 0;
@@ -4513,11 +4329,10 @@ function buildIllustrationScene() {
     };
   });
 
-  const atomLookup = new Map(projectedAtomsRaw.map((atom) => [atom.renderIndex, atom]));
   const projectedBonds = structure.bonds
     .map((bond, index) => {
-      const atomA = atomLookup.get(bond.a);
-      const atomB = atomLookup.get(bond.b);
+      const atomA = projectedAtomsRaw[bond.a];
+      const atomB = projectedAtomsRaw[bond.b];
       if (!atomA || !atomB) return null;
 
       const dx = atomB.x - atomA.x;
@@ -4548,24 +4363,16 @@ function buildIllustrationScene() {
     .filter(Boolean)
     .sort((left, right) => left.depth - right.depth);
 
-  const projectedUnitCell = structure.unitCell
-    ? {
-        edges: structure.unitCell.edges
-          .map((edge) => ({
-            start: getProjectedPoint(edge.start, viewState, scale, width, height),
-            end: getProjectedPoint(edge.end, viewState, scale, width, height),
-          }))
-          .sort((left, right) => ((left.start.z + left.end.z) / 2) - ((right.start.z + right.end.z) / 2)),
-        axes: structure.unitCell.axes
-          .map((axis) => ({
-            label: axis.label,
-            color: axis.color,
-            start: getProjectedPoint(axis.start, viewState, scale, width, height),
-            end: getProjectedPoint(axis.end, viewState, scale, width, height),
-          }))
-          .sort((left, right) => ((left.start.z + left.end.z) / 2) - ((right.start.z + right.end.z) / 2)),
-      }
-    : null;
+  const projectLine = (line) => ({
+    ...line,
+    start: getProjectedPoint(line.start, viewState, scale, width, height),
+    end: getProjectedPoint(line.end, viewState, scale, width, height),
+  });
+  const byDepth = (a, b) => (a.start.z + a.end.z) / 2 - (b.start.z + b.end.z) / 2;
+  const projectedUnitCell = structure.unitCell ? {
+    edges: structure.unitCell.edges.map(projectLine).sort(byDepth),
+    axes: structure.unitCell.axes.map(projectLine).sort(byDepth),
+  } : null;
 
   const projectedMeasureBox = state.devBoundingBox
     ? (() => {
@@ -4605,7 +4412,7 @@ function buildIllustrationScene() {
     width,
     height,
     rig,
-    atoms: [...projectedAtomsRaw].sort((left, right) => left.z - right.z),
+    atoms: projectedAtomsRaw.sort((left, right) => left.z - right.z),
     bonds: projectedBonds,
     unitCell: projectedUnitCell,
     measureBox: projectedMeasureBox,
@@ -4828,9 +4635,13 @@ function renderIllustrationCanvas(force = false) {
   if (!canvas || !state.baseModel) return;
 
   try {
-    const scene = buildIllustrationScene();
-    const nextSignature = `${state.sceneVersion}|${scene.width}|${scene.height}|${controls.stylePreset.value}|${controls.materialPreset.value}|${controls.backgroundColor.value}|${controls.projection.value}|${controls.showHydrogens.checked}|${controls.showUnitCell.checked}|${controls.supercellA.value}|${controls.supercellB.value}|${controls.supercellC.value}|${controls.lightingPreset.value}|${controls.aoStrength.value}|${controls.aoRadius.value}|${state.selectedDisorderMode}|${[...state.pickedAtomIndices].join(",")}|${[...state.hiddenAtomIndices].join(",")}|${JSON.stringify(state.selectionAppearance)}|${serializeAppearanceOverrides()}|${JSON.stringify(viewer?.getView?.() || [])}`;
-    if (!force && nextSignature === state.illustrationSignature) return;
+    const size = getIllustrationSize();
+    const nextSignature = `${state.sceneVersion}|${size.width}|${size.height}|${controls.stylePreset.value}|${controls.materialPreset.value}|${controls.backgroundColor.value}|${controls.projection.value}|${controls.showHydrogens.checked}|${controls.showUnitCell.checked}|${controls.supercellA.value}|${controls.supercellB.value}|${controls.supercellC.value}|${controls.lightingPreset.value}|${controls.aoStrength.value}|${controls.aoRadius.value}|${state.selectedDisorderMode}|${[...state.pickedAtomIndices].join(",")}|${[...state.hiddenAtomIndices].join(",")}|${JSON.stringify(state.selectionAppearance)}|${serializeAppearanceOverrides()}|${JSON.stringify(viewer?.getView?.() || [])}`;
+    if (!force && nextSignature === state.illustrationSignature) {
+      if (!state.renderAtomCount) buildIllustrationScene(size);
+      return;
+    }
+    const scene = buildIllustrationScene(size);
 
     resizeIllustrationCanvas(canvas, scene.width, scene.height);
     const ctx = canvas.getContext("2d");
