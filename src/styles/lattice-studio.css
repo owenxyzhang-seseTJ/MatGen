@@ -538,22 +538,3 @@
 .lattice-viewer .matgen-structure-appear {
   animation: lattice-chrome-rise 350ms var(--ease) both;
 }
-
-/* ===========================================================
-   Coordinate Axes (used by CoordinateAxes.tsx)
-   =========================================================== */
-
-.lattice-viewer .matgen-coordinate-axes {
-  background: var(--surface-2, rgba(22, 22, 42, 0.85));
-  border-radius: var(--r-md, 10px);
-  border: 1px solid var(--border, rgba(42, 42, 74, 0.6));
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  box-shadow: var(--matgen-shadow-md);
-  transition: border-color 150ms var(--ease), box-shadow 150ms var(--ease);
-}
-
-.lattice-viewer .matgen-coordinate-axes:hover {
-  border-color: var(--border-hover);
-  box-shadow: var(--matgen-shadow-lg);
-}

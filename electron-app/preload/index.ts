@@ -19,7 +19,7 @@ type GenMatViewerPayload = {
   resolvedTheme?: 'light' | 'dark';
 };
 
-contextBridge.exposeInMainWorld('urania', {
+const bridge = {
   // ─── File Operations ───
   file: {
     openDialog: (options: DialogOptions) => ipcRenderer.invoke('file:open-dialog', options),
@@ -79,4 +79,8 @@ contextBridge.exposeInMainWorld('urania', {
       return () => ipcRenderer.removeListener('matgen:event', handler);
     },
   },
-});
+};
+
+// Desktop clients use matgen. Keep the original Urania bridge for existing extensions.
+contextBridge.exposeInMainWorld('urania', bridge);
+contextBridge.exposeInMainWorld('matgen', bridge);

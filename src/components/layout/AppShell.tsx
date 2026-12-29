@@ -33,7 +33,36 @@ import { MoreOutlined, DeleteOutlined } from '@ant-design/icons';
 import { deleteStructure, deleteProject } from '@/services/api';
 import HpcJobBar from '@/components/common/HpcJobBar';
 
-const STYLE_SESSION_ROW: React.CSSProperties = { paddingLeft: 24 };
+function groupByProject<T extends { projectId: string }>(items: T[]) {
+  const grouped = new Map<string, T[]>();
+  for (const item of items) {
+    const list = grouped.get(item.projectId);
+    if (list) list.push(item);
+    else grouped.set(item.projectId, [item]);
+  }
+  return grouped;
+}
+
+function deleteMenu(onClick: () => void, project = false) {
+  return (
+    <Dropdown menu={{ items: [{ key: 'delete', icon: <DeleteOutlined />, label: project ? 'Delete Project' : 'Delete', danger: true, onClick }] }} trigger={['click']}>
+      <Button
+        type="text"
+        size="small"
+        icon={<MoreOutlined style={{ fontSize: 12 }} />}
+        onClick={(e) => e.stopPropagation()}
+        className="mg-node-action-btn"
+        style={{
+          width: 20, height: 20, display: 'flex', alignItems: 'center',
+          justifyContent: 'center', padding: 0, minWidth: 20,
+          color: '#595959', borderRadius: 4, flexShrink: 0, marginLeft: project ? undefined : 4,
+        }}
+      />
+    </Dropdown>
+  );
+}
+
+const TREE_ROW: React.CSSProperties = { paddingLeft: 24, display: 'flex', alignItems: 'center', gap: 6, position: 'relative' };
 
 const SessionRow = memo<{
   session: SessionSummary;
@@ -41,47 +70,17 @@ const SessionRow = memo<{
   onClick: () => void;
   onDelete?: (sessionId: string) => void;
 }>(function SessionRow({ session, active, onClick, onDelete }) {
-  const timeLabel = useMemo(() => {
-    const d = new Date(session.updatedAt || session.createdAt);
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  }, [session.updatedAt, session.createdAt]);
-
-  const menuItems = onDelete ? [
-    {
-      key: 'delete',
-      icon: <DeleteOutlined />,
-      label: 'Delete',
-      danger: true,
-      onClick: () => onDelete(session.sessionId),
-    },
-  ] : [];
-
   return (
     <div
       className={`mg-tree-item ${active ? 'active' : ''}`}
-      style={{ ...STYLE_SESSION_ROW, display: 'flex', alignItems: 'center', gap: 6, position: 'relative' }}
+      style={TREE_ROW}
       onClick={onClick}
       title={session.title}
     >
       <span className="mg-tree-icon"><MessageOutlined /></span>
       <span className="mg-tree-label" style={{ flex: 1, minWidth: 0 }}>{session.title}</span>
       <span className="mg-tree-count">{session.messageCount}</span>
-      {menuItems.length > 0 && (
-        <Dropdown menu={{ items: menuItems }} trigger={['click']}>
-          <Button
-            type="text"
-            size="small"
-            icon={<MoreOutlined style={{ fontSize: 12 }} />}
-            onClick={(e) => e.stopPropagation()}
-            className="mg-node-action-btn"
-            style={{
-              width: 20, height: 20, display: 'flex', alignItems: 'center',
-              justifyContent: 'center', padding: 0, minWidth: 20,
-              color: '#595959', borderRadius: 4, flexShrink: 0, marginLeft: 4,
-            }}
-          />
-        </Dropdown>
-      )}
+      {onDelete && deleteMenu(() => onDelete(session.sessionId))}
     </div>
   );
 });
@@ -89,7 +88,6 @@ const SessionRow = memo<{
 /* ------------------------------------------------------------------ */
 /*  Module-level constants (avoids new object refs every render)       */
 /* ------------------------------------------------------------------ */
-const STYLE_STRUCT_ROW: React.CSSProperties = { paddingLeft: 24 };
 const STYLE_TASKS_HEADER: React.CSSProperties = { padding: '0 0 8px' };
 const STYLE_SPACER: React.CSSProperties = { height: 12 };
 const STYLE_SETTINGS_BTN: React.CSSProperties = { width: 26, height: 26 };
@@ -106,21 +104,11 @@ const ProjectRow = memo<{
   active: boolean;
   expanded: boolean;
   structureCount: number;
-  sessionCount: number;
   onClick: () => void;
   onNewChat: (e: React.MouseEvent) => void;
   onDelete?: (project: Project) => void;
-}>(function ProjectRow({ project, active, expanded, structureCount, sessionCount, onClick, onNewChat, onDelete }) {
+}>(function ProjectRow({ project, active, expanded, structureCount, onClick, onNewChat, onDelete }) {
   const t = useT();
-  const menuItems = onDelete ? [
-    {
-      key: 'delete',
-      icon: <DeleteOutlined />,
-      label: 'Delete Project',
-      danger: true,
-      onClick: () => onDelete(project),
-    },
-  ] : [];
   return (
     <div className={`mg-project-drawer ${active ? 'active' : ''}`} onClick={onClick} title={project.name} style={{ position: 'relative' }}>
       <span className="mg-drawer-caret">{expanded ? <DownOutlined /> : <RightOutlined />}</span>
@@ -129,22 +117,7 @@ const ProjectRow = memo<{
       <span className="mg-tree-count">{structureCount}</span>
       <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 2 }}>
         <button className="mg-btn-icon mg-new-chat-btn" title={t('left.newChat')} onClick={onNewChat} style={{ width: 20, height: 20, flexShrink: 0 }}><PlusOutlined /></button>
-        {menuItems.length > 0 && (
-          <Dropdown menu={{ items: menuItems }} trigger={['click']}>
-            <Button
-              type="text"
-              size="small"
-              icon={<MoreOutlined style={{ fontSize: 12 }} />}
-              onClick={(e) => e.stopPropagation()}
-              className="mg-node-action-btn"
-              style={{
-                width: 20, height: 20, display: 'flex', alignItems: 'center',
-                justifyContent: 'center', padding: 0, minWidth: 20,
-                color: '#595959', borderRadius: 4, flexShrink: 0,
-              }}
-            />
-          </Dropdown>
-        )}
+        {onDelete && deleteMenu(() => onDelete(project), true)}
       </div>
     </div>
   );
@@ -156,42 +129,17 @@ const StructureRow = memo<{
   onClick: () => void;
   onDelete?: (structure: Structure) => void;
 }>(function StructureRow({ structure, active, onClick, onDelete }) {
-  const menuItems = onDelete ? [
-    {
-      key: 'delete',
-      icon: <DeleteOutlined />,
-      label: 'Delete',
-      danger: true,
-      onClick: () => onDelete(structure),
-    },
-  ] : [];
-
   return (
     <div
       className={`mg-tree-item ${active ? 'active' : ''}`}
-      style={{ ...STYLE_STRUCT_ROW, display: 'flex', alignItems: 'center', gap: 6, position: 'relative' }}
+      style={TREE_ROW}
       onClick={onClick}
       title={structure.name}
     >
       <span className="mg-tree-icon"><FileTextOutlined /></span>
       <span className="mg-tree-label" style={{ flex: 1, minWidth: 0 }}>{structure.name}</span>
       <span className="mg-tree-count">{structure.atoms.length}</span>
-      {menuItems.length > 0 && (
-        <Dropdown menu={{ items: menuItems }} trigger={['click']}>
-          <Button
-            type="text"
-            size="small"
-            icon={<MoreOutlined style={{ fontSize: 12 }} />}
-            onClick={(e) => e.stopPropagation()}
-            className="mg-node-action-btn"
-            style={{
-              width: 20, height: 20, display: 'flex', alignItems: 'center',
-              justifyContent: 'center', padding: 0, minWidth: 20,
-              color: '#595959', borderRadius: 4, flexShrink: 0, marginLeft: 4,
-            }}
-          />
-        </Dropdown>
-      )}
+      {onDelete && deleteMenu(() => onDelete(structure))}
     </div>
   );
 });
@@ -271,28 +219,26 @@ const AppShell: React.FC = () => {
   }, [addStructure, projects, setCurrentProject, setCurrentStructure, t]);
 
   const structuresByProject = useMemo(() => {
-    const grouped = new Map<string, Structure[]>();
-    for (const structure of structures) {
-      const list = grouped.get(structure.projectId) ?? [];
-      list.push(structure);
-      grouped.set(structure.projectId, list);
-    }
+    const grouped = groupByProject(structures);
     for (const list of grouped.values()) {
       list.sort((a, b) => (b.metadata.importTime ?? 0) - (a.metadata.importTime ?? 0));
     }
     return grouped;
   }, [structures]);
 
-  // Load sessions when a project is expanded
+  const sessionsByProject = useMemo(() => groupByProject(sessions), [sessions]);
+  // An empty response is valid. Retry on re-expansion, not on every store update.
+  const requested = React.useRef(new Set<string>());
   useEffect(() => {
-    for (const projectId of expandedProjectIds) {
-      // Only load if we haven't loaded sessions for this project yet
-      if (!sessions.some((s) => s.projectId === projectId)) {
-        loadProjectSessions(projectId);
-        break; // Load one at a time; others will trigger on next expand
-      }
+    const missing = new Set<string>();
+    for (const id of expandedProjectIds) {
+      if (sessionsByProject.has(id)) continue;
+      missing.add(id);
+      if (!requested.current.has(id)) void loadProjectSessions(id);
     }
-  }, [expandedProjectIds, sessions, loadProjectSessions]);
+    requested.current = missing;
+  }, [expandedProjectIds, sessionsByProject, loadProjectSessions]);
+
   const setAvailableModels = useUIStore((s) => s.setAvailableModels);
   const setSelectedModelName = useUIStore((s) => s.setSelectedModelName);
   const setRuntimeModels = useRuntimeStore((s) => s.setModels);
@@ -405,8 +351,7 @@ const AppShell: React.FC = () => {
       return next;
     });
     clearSession();
-    const newId = await createNewSession(project.projectId);
-    // The new session is now the active one in the store
+    await createNewSession(project.projectId);
   }, [clearSession, createNewSession, setCurrentProject]);
 
   const handleShowLeftPanel = useCallback(() => toggleLeftPanel(), [toggleLeftPanel]);
@@ -500,7 +445,6 @@ const AppShell: React.FC = () => {
                   active={currentProject?.projectId === project.projectId}
                   expanded={expandedProjectIds.has(project.projectId)}
                   structureCount={structuresByProject.get(project.projectId)?.length ?? 0}
-                  sessionCount={sessions.filter((s) => s.projectId === project.projectId).length}
                   onClick={() => handleProjectClick(project)}
                   onNewChat={(e) => handleNewChat(project, e)}
                   onDelete={handleDeleteProject}
@@ -518,19 +462,17 @@ const AppShell: React.FC = () => {
                       />
                     ))}
                     {/* Conversations */}
-                    {sessions
-                      .filter((s) => s.projectId === project.projectId)
-                      .map((session) => (
-                        <SessionRow
-                          key={session.sessionId}
-                          session={session}
-                          active={activeSessionId === session.sessionId}
-                          onClick={() => handleSessionClick(session.sessionId)}
-                          onDelete={handleDeleteSession}
-                        />
-                      ))}
+                    {sessionsByProject.get(project.projectId)?.map((session) => (
+                      <SessionRow
+                        key={session.sessionId}
+                        session={session}
+                        active={activeSessionId === session.sessionId}
+                        onClick={() => handleSessionClick(session.sessionId)}
+                        onDelete={handleDeleteSession}
+                      />
+                    ))}
                     {structuresByProject.get(project.projectId)?.length === 0 &&
-                     sessions.filter((s) => s.projectId === project.projectId).length === 0 && (
+                     !sessionsByProject.has(project.projectId) && (
                       <div className="mg-empty-files">{t('app.noStructures')}</div>
                     )}
                   </div>

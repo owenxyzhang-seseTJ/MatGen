@@ -4,7 +4,6 @@
  * These types define the data model shared across stores, services,
  * and components. They mirror the backend schema and Electron IPC contract.
  */
-import type { ReactNode } from 'react';
 import type { SubAgentInfo } from './subagent';
 
 // ─── Project & Structure ───
@@ -257,6 +256,7 @@ export interface ResearchTreeBundle {
 // ─── Artifacts ───
 
 export interface ArtifactInfo {
+  content?: string;
   id: string;
   name: string;
   type: string;
@@ -484,6 +484,7 @@ export interface UraniaAPI {
 declare global {
   interface Window {
     urania?: UraniaAPI;
+    matgen?: UraniaAPI;
   }
 }
 

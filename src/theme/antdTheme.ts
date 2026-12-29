@@ -13,7 +13,7 @@ import { getTokens } from './tokens';
 import type { ResolvedTheme } from './tokens';
 import type { Locale } from '@/types';
 
-export function buildAntdTheme(themeMode: ResolvedTheme, locale: Locale, fontSizeScale = 1): ThemeConfig {
+export function buildAntdTheme(themeMode: ResolvedTheme, _locale: Locale, fontSizeScale = 1): ThemeConfig {
   const t = getTokens(themeMode);
 
   const s = fontSizeScale; // shorthand

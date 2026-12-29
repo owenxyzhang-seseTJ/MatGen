@@ -44,61 +44,55 @@ interface StatusVisual {
   labelKey: I18nKey;
 }
 
-function useStatusVisual(status: ToolCallStatus): StatusVisual {
-  const t = useT();
-  const base: Record<ToolCallStatus, StatusVisual> = {
-    pending: {
-      color: 'var(--matgen-color-text-tertiary)',
-      background: 'var(--matgen-color-bg-muted)',
-      border: 'var(--matgen-color-border-secondary)',
-      icon: <ClockCircleOutlined />,
-      labelKey: 'agent.pending',
-    },
-    preparing: {
-      color: 'var(--matgen-color-text-tertiary)',
-      background: 'var(--matgen-color-bg-muted)',
-      border: 'var(--matgen-color-border-secondary)',
-      icon: <ClockCircleOutlined />,
-      labelKey: 'agent.preparing',
-    },
-    waiting_confirmation: {
-      color: 'var(--matgen-color-warning)',
-      background: 'var(--matgen-color-bg-warning-soft)',
-      border: 'var(--matgen-color-warning)',
-      icon: <ExclamationCircleFilled />,
-      labelKey: 'agent.waitingConfirmation',
-    },
-    running: {
-      color: 'var(--matgen-color-primary)',
-      background: 'var(--matgen-color-bg-primary-soft)',
-      border: 'var(--matgen-color-primary)',
-      icon: <LoadingOutlined />,
-      labelKey: 'agent.running',
-    },
-    completed: {
-      color: 'var(--matgen-color-success)',
-      background: 'var(--matgen-color-bg-success-soft)',
-      border: 'var(--matgen-color-success)',
-      icon: <CheckCircleFilled />,
-      labelKey: 'agent.completed',
-    },
-    failed: {
-      color: 'var(--matgen-color-error)',
-      background: 'var(--matgen-color-bg-error-soft)',
-      border: 'var(--matgen-color-error)',
-      icon: <CloseCircleFilled />,
-      labelKey: 'agent.failed',
-    },
-    rejected: {
-      color: 'var(--matgen-color-text-tertiary)',
-      background: 'var(--matgen-color-bg-muted)',
-      border: 'var(--matgen-color-border-secondary)',
-      icon: <MinusCircleFilled />,
-      labelKey: 'agent.rejected',
-    },
-  };
-  return base[status];
+const muted = {
+  color: 'var(--matgen-color-text-tertiary)',
+  background: 'var(--matgen-color-bg-muted)',
+  border: 'var(--matgen-color-border-secondary)',
+};
+
+function tone(name: 'warning' | 'primary' | 'success' | 'error') {
+  const color = `var(--matgen-color-${name})`;
+  return { color, border: color, background: `var(--matgen-color-bg-${name}-soft)` };
 }
+
+const statusVisuals: Record<ToolCallStatus, StatusVisual> = {
+  pending: { ...muted, icon: <ClockCircleOutlined />, labelKey: 'agent.pending' },
+  preparing: { ...muted, icon: <ClockCircleOutlined />, labelKey: 'agent.preparing' },
+  waiting_confirmation: { ...tone('warning'), icon: <ExclamationCircleFilled />, labelKey: 'agent.waitingConfirmation' },
+  running: { ...tone('primary'), icon: <LoadingOutlined />, labelKey: 'agent.running' },
+  completed: { ...tone('success'), icon: <CheckCircleFilled />, labelKey: 'agent.completed' },
+  failed: { ...tone('error'), icon: <CloseCircleFilled />, labelKey: 'agent.failed' },
+  rejected: { ...muted, icon: <MinusCircleFilled />, labelKey: 'agent.rejected' },
+};
+
+const detailLabel: React.CSSProperties = {
+  fontSize: 'var(--matgen-font-size-xs)',
+  color: muted.color,
+  marginBottom: 4,
+  textTransform: 'uppercase',
+  letterSpacing: '0.04em',
+};
+const codeStyle: React.CSSProperties = {
+  margin: 0,
+  padding: 8,
+  background: muted.background,
+  border: `1px solid ${muted.border}`,
+  borderRadius: 'var(--matgen-radius-xs)',
+  fontSize: 'var(--matgen-font-size-xs)',
+  fontFamily: 'var(--matgen-font-family-mono)',
+};
+const detailBody: React.CSSProperties = { ...codeStyle, overflowX: 'auto' };
+const resultBody = { ...detailBody, maxHeight: 280 };
+const errorColor = statusVisuals.failed.color;
+const errorBody: React.CSSProperties = {
+  ...codeStyle,
+  background: statusVisuals.failed.background,
+  border: `1px solid ${errorColor}`,
+  color: errorColor,
+  overflowX: 'auto',
+  whiteSpace: 'pre-wrap',
+  wordBreak: 'break-word',
+};
 
 // ─── RiskTag ───
 
@@ -148,7 +142,7 @@ function formatJson(value: unknown): string {
 const ToolCallBlock: React.FC<ToolCallBlockProps> = ({ toolCall }) => {
   const t = useT();
   const [expanded, setExpanded] = useState(false);
-  const visual = useStatusVisual(toolCall.status);
+  const visual = statusVisuals[toolCall.status];
 
   const hasParams = toolCall.params && Object.keys(toolCall.params).length > 0;
   const hasResult = toolCall.result !== undefined && toolCall.result !== null;
@@ -271,101 +265,23 @@ const ToolCallBlock: React.FC<ToolCallBlockProps> = ({ toolCall }) => {
         >
           {hasParams && (
             <div>
-              <div
-                style={{
-                  fontSize: 'var(--matgen-font-size-xs)',
-                  color: 'var(--matgen-color-text-tertiary)',
-                  marginBottom: 4,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.04em',
-                }}
-              >
-                {t('agent.tool.params')}
-              </div>
-              <pre
-                style={{
-                  margin: 0,
-                  padding: 8,
-                  background: 'var(--matgen-color-bg-muted)',
-                  border: '1px solid var(--matgen-color-border-secondary)',
-                  borderRadius: 'var(--matgen-radius-xs)',
-                  fontSize: 'var(--matgen-font-size-xs)',
-                  fontFamily: 'var(--matgen-font-family-mono)',
-                  overflowX: 'auto',
-                }}
-              >
-                {formatJson(toolCall.params)}
-              </pre>
+              <div style={detailLabel}>{t('agent.tool.params')}</div>
+              <pre style={detailBody}>{formatJson(toolCall.params)}</pre>
             </div>
           )}
           {hasError && (
             <div>
-              <div
-                style={{
-                  fontSize: 'var(--matgen-font-size-xs)',
-                  color: 'var(--matgen-color-error)',
-                  marginBottom: 4,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.04em',
-                }}
-              >
-                {t('agent.tool.error')}
-              </div>
-              <pre
-                style={{
-                  margin: 0,
-                  padding: 8,
-                  background: 'var(--matgen-color-bg-error-soft)',
-                  border: '1px solid var(--matgen-color-error)',
-                  borderRadius: 'var(--matgen-radius-xs)',
-                  fontSize: 'var(--matgen-font-size-xs)',
-                  fontFamily: 'var(--matgen-font-family-mono)',
-                  color: 'var(--matgen-color-error)',
-                  overflowX: 'auto',
-                  whiteSpace: 'pre-wrap',
-                  wordBreak: 'break-word',
-                }}
-              >
-                {toolCall.error}
-              </pre>
+              <div style={{ ...detailLabel, color: errorColor }}>{t('agent.tool.error')}</div>
+              <pre style={errorBody}>{toolCall.error}</pre>
             </div>
           )}
           {hasResult && !hasError && (
-            <>
-              {/* Special rendering for web_search results */}
-              {toolCall.toolName === 'web_search' && <WebSearchResult result={toolCall.result} />}
-              {/* Generic JSON result for all other tools */}
-              {toolCall.toolName !== 'web_search' && (
-                <div>
-                  <div
-                    style={{
-                      fontSize: 'var(--matgen-font-size-xs)',
-                      color: 'var(--matgen-color-text-tertiary)',
-                      marginBottom: 4,
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.04em',
-                    }}
-                  >
-                    {t('agent.tool.result')}
-                  </div>
-                  <pre
-                    style={{
-                      margin: 0,
-                      padding: 8,
-                      background: 'var(--matgen-color-bg-muted)',
-                      border: '1px solid var(--matgen-color-border-secondary)',
-                      borderRadius: 'var(--matgen-radius-xs)',
-                      fontSize: 'var(--matgen-font-size-xs)',
-                      fontFamily: 'var(--matgen-font-family-mono)',
-                      overflowX: 'auto',
-                      maxHeight: 280,
-                    }}
-                  >
-                    {formatJson(toolCall.result)}
-                  </pre>
-                </div>
-              )}
-            </>
+            toolCall.toolName === 'web_search' ? <WebSearchResult result={toolCall.result} /> : (
+              <div>
+                <div style={detailLabel}>{t('agent.tool.result')}</div>
+                <pre style={resultBody}>{formatJson(toolCall.result)}</pre>
+              </div>
+            )
           )}
           {toolCall.artifact && (
             <div>
@@ -421,25 +337,7 @@ const WebSearchResult: React.FC<{ result: unknown }> = ({ result }) => {
     }
   }
 
-  if (!results.length) {
-    return (
-      <pre
-        style={{
-          margin: 0,
-          padding: 8,
-          background: 'var(--matgen-color-bg-muted)',
-          border: '1px solid var(--matgen-color-border-secondary)',
-          borderRadius: 'var(--matgen-radius-xs)',
-          fontSize: 'var(--matgen-font-size-xs)',
-          fontFamily: 'var(--matgen-font-family-mono)',
-          overflowX: 'auto',
-          maxHeight: 280,
-        }}
-      >
-        {formatJson(result)}
-      </pre>
-    );
-  }
+  if (!results.length) return <pre style={resultBody}>{formatJson(result)}</pre>;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

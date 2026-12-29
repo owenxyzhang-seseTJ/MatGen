@@ -45,7 +45,7 @@ type ToolSchema = {
 
 type BackendEvent = Record<string, unknown> & { type?: string };
 
-const DEFAULT_TOOL_NAMES = [
+const DEFAULT_TOOL_NAMES = new Set([
   "read_cif",
   "get_scene_state",
   "select_atoms",
@@ -88,17 +88,17 @@ const DEFAULT_TOOL_NAMES = [
   "apply_compute_recipe",
   "web_search",
   "ask_clarification",
-];
+]);
 
 export default async function uraniaToolsExtension(urania: ExtensionAPI) {
-  const backendUrl = normalizeBackendUrl(process.env.MATGEN_BACKEND_URL || "http://127.0.0.1:8000");
+  const backendUrl = (process.env.MATGEN_BACKEND_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
   const registered = new Set<string>();
 
   function registerBackendTools(
     schemas: ToolSchema[],
     ctx?: { ui?: { notify?: (message: string, type?: "info" | "warning" | "error") => void } },
   ) {
-    const filteredSchemas = schemas.filter((tool) => DEFAULT_TOOL_NAMES.includes(tool.function?.name));
+    const filteredSchemas = schemas.filter((tool) => DEFAULT_TOOL_NAMES.has(tool.function?.name));
 
     for (const schema of filteredSchemas) {
       const name = schema.function.name;
@@ -110,14 +110,12 @@ export default async function uraniaToolsExtension(urania: ExtensionAPI) {
         description: schema.function.description || name,
         promptSnippet: promptSnippetFor(name),
         promptGuidelines: [
-          "Use Urania tools for materials structures, versioned CIF edits, VASP adsorption-energy workflows, CP2K/LAMMPS/Gaussian HPC workflows, PACMOF charges, RASPA3 adsorption isotherms, and web search for internet information.",
-          "For atom-level CIF edits, always identify atoms by atom_index when possible. If a selector can match multiple atoms, let the Urania app ask for confirmation.",
-          "Never overwrite the original imported structure. CIF edit tools create a new structure version and return an edited CIF artifact.",
-          "Treat MOF/COF CP2K, LAMMPS, and Gaussian presets as draft input scaffolds; scientific parameters and force-field coefficients require user, literature, or official-source confirmation.",
-          "CRITICAL: You MUST call Urania tools using the tool interface. NEVER describe a tool operation in prose without actually calling it. If you say 'I will replace atom X', you MUST emit the tool_call for replace_atom_element.",
-          "Do not invent computational results. Call the relevant Urania tool and summarize its returned artifacts.",
+          "Choose Urania tools from the user's goal and the available evidence. Reuse valid results and adjust the plan as observations arrive.",
+          "Perform operations through tool calls. Report only the returned results, errors and artifacts. Respect backend confirmations.",
+          "Prefer atom_index for CIF edits. Resolve ambiguous selectors through the app and keep the imported structure intact by creating a new version.",
+          "Treat CP2K, LAMMPS and Gaussian presets as drafts. Verify scientific settings and force-field coefficients against user input, literature or official sources.",
         ],
-        parameters: (schema.function.parameters || { type: "object", properties: {} }) as any,
+        parameters: schema.function.parameters || { type: "object", properties: {} },
         async execute(toolCallId, params) {
           const enriched = {
             ...(params || {}),
@@ -126,7 +124,14 @@ export default async function uraniaToolsExtension(urania: ExtensionAPI) {
             structure_id: process.env.MATGEN_STRUCTURE_ID,
             locale: process.env.MATGEN_LOCALE || "en-US",
           };
-          const backendEvent = await executeBackendTool(backendUrl, name, toolCallId, enriched);
+          const response = await fetch(`${backendUrl}/api/tools/execute`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ tool_name: name, call_id: toolCallId, params: enriched }),
+          });
+          const backendEvent = response.ok
+            ? lastToolEvent((await response.text()).trimEnd(), name, toolCallId)
+            : { type: "tool_result", tool_name: name, call_id: toolCallId, status: "failed", error: `Backend HTTP ${response.status}` };
           const text = summarizeBackendEvent(backendEvent, name);
           return {
             content: [{ type: "text", text }],
@@ -151,10 +156,6 @@ export default async function uraniaToolsExtension(urania: ExtensionAPI) {
   });
 }
 
-function normalizeBackendUrl(value: string): string {
-  return value.replace(/\/+$/, "");
-}
-
 async function loadToolSchemas(
   backendUrl: string,
   ctx?: { ui?: { notify?: (message: string, type?: "info" | "warning" | "error") => void } },
@@ -171,7 +172,7 @@ async function loadToolSchemas(
       `Urania backend schemas unavailable; using fallback tool declarations: ${error instanceof Error ? error.message : String(error)}`,
       "warning",
     );
-    return DEFAULT_TOOL_NAMES.map((name) => fallbackToolSchema(name));
+    return Array.from(DEFAULT_TOOL_NAMES, fallbackToolSchema);
   }
 }
 
@@ -181,47 +182,28 @@ function fallbackToolSchema(name: string): ToolSchema {
     function: {
       name,
       description: fallbackDescriptionFor(name),
-      parameters: {
-        type: "object",
-        additionalProperties: true,
-        properties: {},
-      },
+      parameters: { type: "object", additionalProperties: true, properties: {} },
     },
   };
 }
 
-async function executeBackendTool(
-  backendUrl: string,
-  toolName: string,
-  callId: string,
-  params: Record<string, unknown>,
-): Promise<BackendEvent> {
-  const response = await fetch(`${backendUrl}/api/tools/execute`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ tool_name: toolName, call_id: callId, params }),
-  });
-  if (!response.ok) {
-    return { type: "tool_result", tool_name: toolName, call_id: callId, status: "failed", error: `Backend HTTP ${response.status}` };
-  }
-  const text = await response.text();
-  const events = parseSseEvents(text);
-  return events.reverse().find((event) => event.type === "tool_result" || event.type === "confirmation_required")
-    || { type: "tool_result", tool_name: toolName, call_id: callId, status: "completed", result: { message: "Tool finished without a result event" } };
-}
-
-function parseSseEvents(text: string): BackendEvent[] {
-  const events: BackendEvent[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith("data:")) continue;
+function lastToolEvent(text: string, toolName: string, callId: string): BackendEvent {
+  // Read backward so a final result can skip the entire progress log.
+  let end = text.length;
+  while (end > 0) {
+    const start = text.lastIndexOf("\n", end - 1);
+    const line = text.slice(start + 1, end).trimStart();
+    end = start;
+    if (!line.startsWith("data:")) continue;
+    let event: BackendEvent;
     try {
-      events.push(JSON.parse(trimmed.slice(5).trim()) as BackendEvent);
+      event = JSON.parse(line.slice(5).trim());
     } catch {
-      // Ignore malformed SSE fragments.
+      continue;
     }
+    if (event.type === "tool_result" || event.type === "confirmation_required") return event;
   }
-  return events;
+  return { type: "tool_result", tool_name: toolName, call_id: callId, status: "completed", result: { message: "Tool finished without a result event" } };
 }
 
 function summarizeBackendEvent(event: BackendEvent, toolName: string): string {

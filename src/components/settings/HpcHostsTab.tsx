@@ -30,7 +30,7 @@ import {
   BranchesOutlined,
 } from '@ant-design/icons';
 import { useT } from '@/i18n';
-import { apiFetch, getHpcPollingConfig, updateHpcPollingConfig } from '@/services/api';
+import { apiFetch, DEFAULT_POLLING_CONFIG, getHpcPollingConfig, updateHpcPollingConfig } from '@/services/api';
 
 const { Text } = Typography;
 
@@ -60,7 +60,7 @@ const HpcHostsTab: React.FC = () => {
   const [testingId, setTestingId] = useState<string | null>(null);
 
   // HPC polling config
-  const [pollingConfig, setPollingConfig] = useState({ running: 15, submitted: 30, queued: 60 });
+  const [pollingConfig, setPollingConfig] = useState(DEFAULT_POLLING_CONFIG);
   const [saving, setSaving] = useState(false);
 
   // Load polling config on mount
@@ -250,44 +250,6 @@ const HpcHostsTab: React.FC = () => {
     },
     [hosts, t],
   );
-
-  const createHost = async (body: Record<string, any>): Promise<SSHHost> => {
-    const res = await apiFetch('/ssh/hosts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || t('hpc.saveFailed'));
-    return data as SSHHost;
-  };
-
-  const addDemoTongji = async () => {
-    try {
-      setLoading(true);
-      const hasTongji = hosts.some((host) => host.name === 'tongjihpc' || host.hostname === 'tongjihpc');
-      if (!hasTongji) {
-        await createHost({
-          name: 'tongjihpc',
-          hostname: 'tongjihpc',
-          port: 22,
-          username: 'u21514',
-          authMethod: 'key',
-          slurmPartition: 'compute',
-          slurmDefaultNodes: 1,
-          slurmDefaultNtasks: 32,
-          slurmDefaultWalltime: '24:00:00',
-          workDir: '/share/home/u21514/data/matgen',
-        });
-      }
-
-      await fetchHosts();
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : t('hpc.saveFailed'));
-    } finally {
-      setLoading(false);
-    }
-  };
 
   return (
     <div>
@@ -484,44 +446,22 @@ const HpcHostsTab: React.FC = () => {
         {t('hpc.pollingDesc')}
       </Text>
       <Space size="middle" wrap>
-        <Space size={4}>
-          <Text type="secondary" style={{ fontSize: 12 }}>Running</Text>
-          <InputNumber
-            size="small"
-            min={5}
-            max={3600}
-            value={pollingConfig.running}
-            onChange={(v) => v && setPollingConfig((c) => ({ ...c, running: v }))}
-            style={{ width: 80 }}
-            addonAfter="s"
-          />
-        </Space>
-        <Space size={4}>
-          <Text type="secondary" style={{ fontSize: 12 }}>Submitted</Text>
-          <InputNumber
-            size="small"
-            min={5}
-            max={3600}
-            value={pollingConfig.submitted}
-            onChange={(v) => v && setPollingConfig((c) => ({ ...c, submitted: v }))}
-            style={{ width: 80 }}
-            addonAfter="s"
-          />
-        </Space>
-        <Space size={4}>
-          <Text type="secondary" style={{ fontSize: 12 }}>Queued</Text>
-          <InputNumber
-            size="small"
-            min={5}
-            max={3600}
-            value={pollingConfig.queued}
-            onChange={(v) => v && setPollingConfig((c) => ({ ...c, queued: v }))}
-            style={{ width: 80 }}
-            addonAfter="s"
-          />
-        </Space>
+        {(['running', 'submitted', 'queued'] as const).map((status) => (
+          <Space size={4} key={status}>
+            <Text type="secondary" style={{ fontSize: 12 }}>{status[0].toUpperCase() + status.slice(1)}</Text>
+            <InputNumber
+              size="small"
+              min={5}
+              max={3600}
+              value={pollingConfig[status]}
+              onChange={(v) => v && setPollingConfig((c) => ({ ...c, [status]: v }))}
+              style={{ width: 80 }}
+              addonAfter="s"
+            />
+          </Space>
+        ))}
         <Button size="small" type="primary" loading={saving} onClick={handleSavePolling}>
-          {t('settings.save')}
+          {t('settings.saveBtn')}
         </Button>
       </Space>
     </div>

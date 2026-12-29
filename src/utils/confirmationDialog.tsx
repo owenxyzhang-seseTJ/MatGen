@@ -32,7 +32,9 @@ function showNextConfirmation(): void {
  * When a confirmation arrives, show a Codex-style modal dialog.
  */
 export function watchConfirmations(): () => void {
-  const unsub = useAgentSessionStore.subscribe(() => queueMicrotask(showNextConfirmation));
+  const unsub = useAgentSessionStore.subscribe((state, prev) => {
+    if (state.confirmations !== prev.confirmations) queueMicrotask(showNextConfirmation);
+  });
   queueMicrotask(showNextConfirmation);
 
   return unsub;
@@ -43,7 +45,15 @@ function showConfirmationDialog(confirm: ConfirmationItem): void {
 
   const locale = _locale();
   const t = (key: string) => _t(key, locale);
-  const modal = Modal.confirm({
+  const decide = async (action: 'approved' | 'rejected') => {
+    await resolveConfirmation(confirm, action);
+    window.dispatchEvent(new CustomEvent('matgen:confirmation-resolved', {
+      detail: { callId: confirm.callId, action },
+    }));
+    activeConfirmation = null;
+    queueMicrotask(showNextConfirmation);
+  };
+  Modal.confirm({
     title: (
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span style={{
@@ -80,22 +90,8 @@ function showConfirmationDialog(confirm: ConfirmationItem): void {
     cancelButtonProps: {
       style: { borderRadius: 6 },
     },
-    onOk: async () => {
-      await resolveConfirmation(confirm, 'approved');
-      window.dispatchEvent(new CustomEvent('matgen:confirmation-resolved', {
-        detail: { callId: confirm.callId, action: 'approved' },
-      }));
-      activeConfirmation = null;
-      queueMicrotask(showNextConfirmation);
-    },
-    onCancel: async () => {
-      await resolveConfirmation(confirm, 'rejected');
-      window.dispatchEvent(new CustomEvent('matgen:confirmation-resolved', {
-        detail: { callId: confirm.callId, action: 'rejected' },
-      }));
-      activeConfirmation = null;
-      queueMicrotask(showNextConfirmation);
-    },
+    onOk: () => decide('approved'),
+    onCancel: () => decide('rejected'),
   });
 }
 
@@ -105,13 +101,9 @@ function _t(key: string, locale: string): string {
       'approve': '允许',
       'reject': '拒绝',
       'confirmHighRisk': '确认高风险操作',
-      'approveAll': '全部允许',
-      'rejectAll': '全部拒绝',
       'highRisk': '高风险',
       'medium': '中等',
-      'confirmTitle': '工具需要确认',
       'execute': '执行 ',
-      'error': '确认失败',
     };
     return map[key] || key;
   }
@@ -120,13 +112,9 @@ function _t(key: string, locale: string): string {
       'approve': '承認',
       'reject': '拒否',
       'confirmHighRisk': '高リスク操作を確認',
-      'approveAll': 'すべて承認',
-      'rejectAll': 'すべて拒否',
       'highRisk': '高リスク',
       'medium': '中程度',
-      'confirmTitle': 'ツールの確認が必要',
       'execute': '実行 ',
-      'error': '確認失敗',
     };
     return map[key] || key;
   }
@@ -134,13 +122,9 @@ function _t(key: string, locale: string): string {
     'approve': 'Approve',
     'reject': 'Reject',
     'confirmHighRisk': 'Confirm High Risk',
-    'approveAll': 'Approve All',
-    'rejectAll': 'Reject All',
     'highRisk': 'HIGH RISK',
     'medium': 'MEDIUM',
-    'confirmTitle': 'Tool Requires Confirmation',
     'execute': 'Execute ',
-    'error': 'Confirmation failed',
   };
   return map[key] || key;
 }

@@ -23,6 +23,54 @@ interface SkillEntry {
   type: 'builtin' | 'custom';
 }
 
+const toolOptions = [
+  'web_search', 'search_academic_literature', 'fetch_literature_metadata',
+  'search_memories', 'save_memory', 'list_memory_types', 'consolidate_memories',
+  'iterate_solution', 'create_research_run', 'run_research_cycle',
+  'dispatch_research_node', 'generate_research_report',
+  'decompose_plan', 'record_plan_step', 'backpropagate_plan', 'get_plan', 'list_project_plans',
+  'read_cif', 'configure_local_raspa3', 'assign_pacmof_charges',
+  'build_raspa3_isotherm_inputs', 'run_raspa3_isotherm', 'parse_raspa3_isotherm',
+  'fetch_raspa3_isotherm_results', 'prepare_vasp_adsorption_workflow',
+  'parse_vasp_energy', 'check_vasp_convergence', 'calc_adsorption_energy',
+  'package_vasp_hpc_job', 'import_literature_pdf', 'extract_compute_recipe',
+  'apply_compute_recipe', 'generate_crystal', 'generate_amorphous',
+  'generate_slab', 'generate_molecule', 'generate_interface', 'pack_molecules',
+  'edit_cif_with_llm', 'update_atom_position', 'replace_atom_element',
+  'delete_atom', 'add_atom', 'export_edited_cif',
+  'test_ssh_connection', 'submit_slurm_job', 'check_slurm_job',
+  'fetch_slurm_output', 'cancel_slurm_job',
+  'ask_clarification',
+].map((name) => ({ label: name, value: name }));
+
+function splitList(text: string) {
+  return text.split(',').map((value) => value.trim()).filter(Boolean);
+}
+
+function skillMeta(skill: SkillEntry) {
+  const custom = skill.type === 'custom';
+  return (
+    <List.Item.Meta
+      avatar={<ThunderboltOutlined style={{ fontSize: 18, color: custom ? '#1677ff' : '#8c8c8c', marginTop: 4 }} />}
+      title={
+        <Space size={8}>
+          <Text strong>{skill.name}</Text>
+          <Tag>{skill.slash}</Tag>
+          <Tag color={custom ? 'green' : undefined}>{skill.type}</Tag>
+        </Space>
+      }
+      description={
+        <div>
+          <Text type="secondary" style={{ fontSize: 12 }}>{skill.description}</Text>
+          <div style={{ marginTop: 4 }}>
+            <Text type="secondary" style={{ fontSize: 11 }}>{skill.tool_count} tools</Text>
+          </div>
+        </div>
+      }
+    />
+  );
+}
+
 const SkillsTab: React.FC = () => {
   const t = useT();
   const [skills, setSkills] = useState<SkillEntry[]>([]);
@@ -36,26 +84,6 @@ const SkillsTab: React.FC = () => {
   const [createKeywords, setCreateKeywords] = useState('');
   const [saving, setSaving] = useState(false);
   const [selectedSkill, setSelectedSkill] = useState<SkillEntry | null>(null);
-
-  const allToolNames = [
-    'web_search', 'search_academic_literature', 'fetch_literature_metadata',
-    'search_memories', 'save_memory', 'list_memory_types', 'consolidate_memories',
-    'iterate_solution', 'create_research_run', 'run_research_cycle',
-    'dispatch_research_node', 'generate_research_report',
-    'decompose_plan', 'record_plan_step', 'backpropagate_plan', 'get_plan', 'list_project_plans',
-    'read_cif', 'configure_local_raspa3', 'assign_pacmof_charges',
-    'build_raspa3_isotherm_inputs', 'run_raspa3_isotherm', 'parse_raspa3_isotherm',
-    'fetch_raspa3_isotherm_results', 'prepare_vasp_adsorption_workflow',
-    'parse_vasp_energy', 'check_vasp_convergence', 'calc_adsorption_energy',
-    'package_vasp_hpc_job', 'import_literature_pdf', 'extract_compute_recipe',
-    'apply_compute_recipe', 'generate_crystal', 'generate_amorphous',
-    'generate_slab', 'generate_molecule', 'generate_interface', 'pack_molecules',
-    'edit_cif_with_llm', 'update_atom_position', 'replace_atom_element',
-    'delete_atom', 'add_atom', 'export_edited_cif',
-    'test_ssh_connection', 'submit_slurm_job', 'check_slurm_job',
-    'fetch_slurm_output', 'cancel_slurm_job',
-    'ask_clarification',
-  ];
 
   const fetchSkills = useCallback(async () => {
     setLoading(true);
@@ -86,9 +114,9 @@ const SkillsTab: React.FC = () => {
           name: createName.trim(),
           slash: createSlash.trim() || `/ ${createName.trim()}`,
           description: createDesc.trim(),
-          toolNames: createTools.split(',').map((s) => s.trim()).filter(Boolean),
+          toolNames: splitList(createTools),
           instructions: createInstructions.trim(),
-          keywords: createKeywords.split(',').map((s) => s.trim()).filter(Boolean),
+          keywords: splitList(createKeywords),
         }),
       });
       const data = await resp.json();
@@ -174,26 +202,7 @@ const SkillsTab: React.FC = () => {
                     />,
                   ]}
                 >
-                  <List.Item.Meta
-                    avatar={<ThunderboltOutlined style={{ fontSize: 18, color: '#1677ff', marginTop: 4 }} />}
-                    title={
-                      <Space size={8}>
-                        <Text strong>{skill.name}</Text>
-                        <Tag>{skill.slash}</Tag>
-                        <Tag color="green">custom</Tag>
-                      </Space>
-                    }
-                    description={
-                      <div>
-                        <Text type="secondary" style={{ fontSize: 12 }}>{skill.description}</Text>
-                        <div style={{ marginTop: 4 }}>
-                          <Text type="secondary" style={{ fontSize: 11 }}>
-                            {skill.tool_count} tools
-                          </Text>
-                        </div>
-                      </div>
-                    }
-                  />
+                  {skillMeta(skill)}
                 </List.Item>
               )}
             />
@@ -219,26 +228,7 @@ const SkillsTab: React.FC = () => {
                 style={{ cursor: 'pointer' }}
                 onClick={() => setSelectedSkill(selectedSkill?.name === skill.name ? null : skill)}
               >
-                <List.Item.Meta
-                  avatar={<ThunderboltOutlined style={{ fontSize: 18, color: '#8c8c8c', marginTop: 4 }} />}
-                  title={
-                    <Space size={8}>
-                      <Text strong>{skill.name}</Text>
-                      <Tag>{skill.slash}</Tag>
-                      <Tag>builtin</Tag>
-                    </Space>
-                  }
-                  description={
-                    <div>
-                      <Text type="secondary" style={{ fontSize: 12 }}>{skill.description}</Text>
-                      <div style={{ marginTop: 4 }}>
-                        <Text type="secondary" style={{ fontSize: 11 }}>
-                          {skill.tool_count} tools
-                        </Text>
-                      </div>
-                    </div>
-                  }
-                />
+                {skillMeta(skill)}
               </List.Item>
             )}
           />
@@ -288,9 +278,9 @@ const SkillsTab: React.FC = () => {
               mode="tags"
               style={{ width: '100%' }}
               placeholder={t('settings.skillToolsPlaceholder')}
-              value={createTools ? createTools.split(',').map((s) => s.trim()).filter(Boolean) : []}
+              value={splitList(createTools)}
               onChange={(vals: string[]) => setCreateTools(vals.join(', '))}
-              options={allToolNames.map((n) => ({ label: n, value: n }))}
+              options={toolOptions}
             />
           </div>
           <div>

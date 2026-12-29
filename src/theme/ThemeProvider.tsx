@@ -9,7 +9,7 @@
 import React, { useEffect, useMemo } from 'react';
 import { App, ConfigProvider } from 'antd';
 import { useUIStore } from '@/stores/uiStore';
-import { getTokens, tokensToCssVars } from './tokens';
+import { tokensToCssVars } from './tokens';
 import type { ResolvedTheme } from './tokens';
 import { buildAntdTheme, getAntdLocale } from './antdTheme';
 

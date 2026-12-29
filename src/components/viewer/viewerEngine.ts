@@ -146,20 +146,12 @@ export type ThreeDMolViewer = {
 
 // ─── Style Presets (11 presets from Lattice Studio) ───
 
-function elementColorMapSpec(): string | Record<string, string> {
-  const cmap: Record<string, string> = {};
-  for (const [el, color] of Object.entries(ELEMENT_COLORS)) {
-    cmap[el] = color;
-  }
-  return cmap;
-}
-
 export function applyStylePreset(
   viewer: ThreeDMolViewer,
   config: ViewerConfig,
-  atoms: Atom[] = [],
+  _atoms: Atom[] = [],
 ): void {
-  const cs = elementColorMapSpec();
+  const cs = { ...ELEMENT_COLORS };
   const sc = config.atomScale;
   const br = config.bondRadius;
 
@@ -478,28 +470,26 @@ export function selectAtom(
 }
 
 export function selectMolecule(
-  atoms: Atom[],
+  _atoms: Atom[],
   bonds: Bond[],
   startAtomIndex: number,
 ): number[] {
-  // BFS to find all connected atoms
+  if (!bonds.length) return [startAtomIndex === 0 ? 0 : startAtomIndex];
   const adj = new Map<number, number[]>();
-  for (const b of bonds) {
-    if (!adj.has(b.atom1)) adj.set(b.atom1, []);
-    if (!adj.has(b.atom2)) adj.set(b.atom2, []);
-    adj.get(b.atom1)!.push(b.atom2);
-    adj.get(b.atom2)!.push(b.atom1);
+  function connect(from: number, to: number) {
+    const list = adj.get(from);
+    if (list) list.push(to);
+    else adj.set(from, [to]);
+  }
+  for (const { atom1, atom2 } of bonds) {
+    connect(atom1, atom2);
+    connect(atom2, atom1);
   }
 
-  const visited = new Set<number>();
-  const queue = [startAtomIndex];
-  while (queue.length > 0) {
-    const curr = queue.shift()!;
-    if (visited.has(curr)) continue;
-    visited.add(curr);
-    for (const nei of (adj.get(curr) || [])) {
-      if (!visited.has(nei)) queue.push(nei);
-    }
+  // Set iteration visits newly inserted neighbors in breadth-first order.
+  const visited = new Set([startAtomIndex]);
+  for (const atom of visited) {
+    for (const neighbor of adj.get(atom) ?? []) visited.add(neighbor);
   }
   return Array.from(visited);
 }

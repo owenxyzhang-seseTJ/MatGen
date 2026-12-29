@@ -2,9 +2,7 @@ import React from 'react';
 import { Button, Divider, Empty, List, Space, Tabs, Tag, Typography, message } from 'antd';
 import {
   ApartmentOutlined,
-  CheckOutlined,
   CodeOutlined,
-  DeleteOutlined,
   FileTextOutlined,
   ReloadOutlined,
   CloudServerOutlined,
@@ -12,12 +10,13 @@ import {
   BranchesOutlined,
 } from '@ant-design/icons';
 import {
-  apiFetch,
   applyProjectRecipe,
   createResearchRun,
   dispatchResearchNode,
   generateResearchReport,
   getAgentWorkflowState,
+  getChildSessions,
+  type ChildSessionInfo,
   getResearchTree,
   listHpcJobs,
   listProjectLiterature,
@@ -30,11 +29,8 @@ import { useAgentSessionStore } from '@/stores/agentSessionStore';
 import { useProjectStore } from '@/stores/projectStore';
 import { useUIStore } from '@/stores/uiStore';
 import { useT } from '@/i18n';
-import { getHpcJobHeartbeat, getChildSessions, getHpcPollingConfig, type ChildSessionInfo } from '@/services/api';
-import { applyStructureEditResult } from '@/utils/structureEdit';
-import { normalizeProgressPercent } from '@/utils/hpcProgress';
 import { subAgentMeta } from '@/types/subagent';
-import type { AgentWorkflowState, ArtifactInfo, ComputeRecipe, InspectorTab, LiteratureItem, ProjectMemory, ResearchIdeaNode, ResearchTreeBundle, ToolCallInfo, ToolCallStatus } from '@/types';
+import type { AgentWorkflowState, ArtifactInfo, ComputeRecipe, InspectorTab, LiteratureItem, ProjectMemory, ResearchIdeaNode, ResearchTreeBundle, ToolCallInfo } from '@/types';
 
 const { Text } = Typography;
 
@@ -159,8 +155,6 @@ const ArtifactsPane: React.FC = () => {
   const t = useT();
   const artifacts = [...useAgentSessionStore((s) => s.artifacts)].reverse();
   const sessionId = useAgentSessionStore((s) => s.sessionId);
-  const loopState = useAgentSessionStore((s) => s.loopState);
-  const memoryWrites = useAgentSessionStore((s) => s.memoryWrites);
   const projectId = useProjectStore((s) => s.currentProject?.projectId);
   const [jobs, setJobs] = React.useState<HpcJobRecord[]>([]);
   const [loadingJobs, setLoadingJobs] = React.useState(false);
@@ -243,6 +237,8 @@ const ArtifactsPane: React.FC = () => {
   );
 };
 const WorkflowPane: React.FC = () => {
+  const loopState = useAgentSessionStore((s) => s.loopState);
+  const memoryWrites = useAgentSessionStore((s) => s.memoryWrites);
   const t = useT();
   const sessionId = useAgentSessionStore((s) => s.sessionId);
   const projectId = useProjectStore((s) => s.currentProject?.projectId);
@@ -602,7 +598,6 @@ const ResearchPane: React.FC = () => {
 };
 
 const SubAgentsPane: React.FC = () => {
-  const t = useT();
   const sessionId = useAgentSessionStore((s) => s.sessionId);
   const subAgents = useAgentSessionStore((s) => s.subAgents);
   const [children, setChildren] = React.useState<ChildSessionInfo[]>([]);
@@ -780,200 +775,5 @@ const InspectorPanel: React.FC = () => {
     </div>
   );
 };
-
-
-/** HPC job heartbeat block with convergence-aware progress (sigmoid, not linear).
-
-The progress bar follows the convergence curve: slow warmup → rapid
-convergence → asymptotic tail, mirroring real SCF/ionic/MD behaviour.
-Convergence metrics (energy change, force max, criterion status) are
-displayed inline. */
-const HpcJobHeartbeatBlock: React.FC<{ job: import('@/services/api').HpcJobRecord }> = ({ job }) => {
-  const t = useT();
-  const [hb, setHb] = React.useState<{
-    progress: number;
-    convergence_status: string;
-    current_step: number;
-    total_steps: number;
-    elapsed_seconds: number;
-    estimated_remaining_seconds: number;
-    convergence_metrics: {
-      energy_change_ev: number | null;
-      force_max_eva: number | null;
-      scf_iters: number;
-      ionic_steps: number;
-      convergence_criterion_met: boolean;
-      criterion_description: string;
-    };
-  } | null>(null);
-
-  React.useEffect(() => {
-    if (job.status !== 'running' && job.status !== 'submitted' && job.status !== 'queued') return;
-
-    let cancelled = false;
-
-    const poll = async () => {
-      try {
-        const data = await getHpcJobHeartbeat(job.jobId);
-        if (!cancelled) setHb(data);
-      } catch {}
-    };
-
-    // Fetch polling config first, then start interval with correct timing
-    (async () => {
-      let cfg = { running: 15, submitted: 30, queued: 60 };
-      try { cfg = await getHpcPollingConfig(); } catch {}
-
-      if (cancelled) return;
-      await poll();  // immediate first poll
-
-      if (cancelled) return;
-      let interval = cfg.running * 1000;
-      if (job.status === 'queued')     interval = cfg.queued * 1000;
-      else if (job.status === 'submitted') interval = cfg.submitted * 1000;
-
-      const id = setInterval(poll, interval);
-      return () => { clearInterval(id); cancelled = true; };
-    })();
-
-    return () => { cancelled = true; };
-  }, [job.jobId, job.status]);
-
-  const metadata = (job.metadata || {}) as Record<string, unknown>;
-  const progress = hb?.progress ?? metadata.progress ?? 0;
-  const convStatus = hb?.conv_status || hb?.convergence_status || '';
-  const step = hb?.current_step ?? 0;
-  const total = hb?.total_steps ?? 100;
-  const elapsed = hb?.elapsed_seconds ?? 0;
-  const remaining = hb?.estimated_remaining_seconds ?? 0;
-  const metrics = hb?.convergence_metrics;
-
-  const pct = normalizeProgressPercent(progress, job.status);
-  const etaMinutes = remaining > 0 ? Math.max(1, Math.round(remaining / 60)) : 0;
-
-  const statusLabels: Record<string, string> = {
-    starting: 'Starting...',
-    queued: 'In queue',
-    scf_starting: 'SCF initializing',
-    scf_converging: 'SCF converging',
-    ionic_relaxing: 'Ionic relaxing',
-    ionic_refining: 'Ionic refining',
-    nearing_criterion: 'Nearing criterion',
-    equilibrating: 'Equilibrating',
-    sampling: 'Sampling',
-    statistics_converging: 'Statistics converging',
-    wrapping_up: 'Wrapping up',
-    initializing: 'Initializing',
-    running_md: 'Running MD',
-    production_run: 'Production',
-    writing_trajectory: 'Writing trajectory',
-    geo_opt_step: 'GeoOpt step',
-    processing: 'Processing',
-    completing: 'Completing',
-    completed: 'Completed',
-    failed: 'Failed',
-  };
-
-  // Progress bar colour: gradient by convergence phase
-  const progressColor = (
-    metrics?.convergence_criterion_met ? '#22c55e' :
-    pct >= 100 ? '#22c55e' :
-    pct > 60 ? '#1677ff' :
-    pct > 25 ? '#faad14' :
-    '#8c8c8c'
-  );
-
-  // Sigmoid shape indicator: the progress bar has subtle non-uniform color
-  // to hint at the convergence curve shape
-  const sigmoidGradient = pct > 0 && pct < 98
-    ? `linear-gradient(90deg, ${progressColor} 0%, ${progressColor} ${pct}%, transparent ${pct}%)`
-    : progressColor;
-
-  return (
-    <List.Item className="matgen-inspector-list-item">
-      <Space direction="vertical" size={6} style={{ width: '100%' }}>
-        {/* Header row */}
-        <Space size={6} wrap>
-          <CloudServerOutlined style={{ color: 'var(--matgen-color-primary)' }} />
-          <Text className="matgen-truncate">{job.calcType || 'hpc_job'}</Text>
-          <Tag color={statusColor(job.status)}>{job.status}</Tag>
-          <Text type="secondary" style={{ fontSize: 11 }}>#{job.jobId}</Text>
-        </Space>
-
-        {/* Phase + time + ETA */}
-        <Space size={8} wrap style={{ fontSize: 12, color: 'var(--matgen-color-text-secondary)' }}>
-          <span>{statusLabels[convStatus] || convStatus}</span>
-          {elapsed > 0 && (
-            <span>
-              ⏱ {Math.floor(elapsed / 3600) > 0 && `${Math.floor(elapsed / 3600)}h `}
-              {Math.floor(elapsed / 60) % 60}m
-            </span>
-          )}
-          {etaMinutes > 0 && !metrics?.convergence_criterion_met && (
-            <span style={{ color: 'var(--matgen-color-text-tertiary)' }}>
-              ~{etaMinutes > 60 ? `${Math.round(etaMinutes / 60)}h` : `${etaMinutes}m`} remaining
-            </span>
-          )}
-        </Space>
-
-        {/* Sigmoid progress bar */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <div style={{
-            flex: 1, height: 10, borderRadius: 5,
-            background: 'var(--matgen-color-bg-muted)',
-            overflow: 'hidden', position: 'relative',
-          }}>
-            <div style={{
-              width: `${pct}%`, height: '100%',
-              borderRadius: 5,
-              background: sigmoidGradient,
-              transition: 'width 1.2s cubic-bezier(0.4, 0, 0.2, 1), background 0.5s ease',
-              position: 'relative',
-            }}>
-              {pct > 0 && pct < 98 && (
-                <div style={{
-                  position: 'absolute', right: -1, top: -1,
-                  width: 3, height: 12,
-                  background: 'rgba(255,255,255,0.5)',
-                  borderRadius: 2,
-                  animation: 'matgen-progress-pulse 1.8s ease-in-out infinite',
-                }} />
-              )}
-            </div>
-          </div>
-          <Text style={{ fontSize: 11, fontWeight: 600, color: progressColor, minWidth: 36, textAlign: 'right' }}>
-            {pct}%
-          </Text>
-        </div>
-
-        {/* Convergence metrics detail */}
-        {metrics && (
-          <Space direction="vertical" size={2}>
-            {metrics.criterion_description && (
-              <Text type="secondary" style={{ fontSize: 11 }}>
-                {metrics.convergence_criterion_met ? '✓ ' : ''}{metrics.criterion_description}
-              </Text>
-            )}
-            {metrics.scf_iters > 0 && (
-              <Text type="secondary" style={{ fontSize: 10 }}>
-                SCF iters: {metrics.scf_iters}
-                {metrics.ionic_steps > 0 && ` | Ionic steps: ${metrics.ionic_steps}`}
-                {metrics.energy_change_ev != null &&
-                  ` | ΔE = ${metrics.energy_change_ev.toExponential(2)} eV`
-                }
-              </Text>
-            )}
-          </Space>
-        )}
-
-        {/* Step counter */}
-        <Text type="secondary" style={{ fontSize: 10 }}>
-          Step {step}/{total} · Converged: {metrics?.convergence_criterion_met ? 'yes' : 'no'}
-        </Text>
-      </Space>
-    </List.Item>
-  );
-};
-
 
 export default InspectorPanel;

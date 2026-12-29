@@ -15,9 +15,6 @@ import type {
   ArtifactInfo,
   AgentLoopState,
   MemoryWriteInfo,
-  ToolCallStatus,
-  RiskLevel,
-  StepStatus,
 } from '@/types';
 import type { SubAgentInfo } from '@/types/subagent';
 
@@ -137,35 +134,41 @@ function normaliseSession(raw: Record<string, unknown>): SessionSummary {
   };
 }
 
+function emptyConversation(sessionId: string | null, subAgents: AgentSessionState['subAgents'] = {}) {
+  return {
+    sessionId,
+    isActive: false,
+    activeTurnId: null,
+    lastEventSequence: 0,
+    messages: [],
+    streamingMessageId: null,
+    streamingText: '',
+    streamingReasoningId: null,
+    streamingReasoningText: '',
+    toolCalls: {},
+    workflowSteps: [],
+    loopState: null,
+    confirmations: [],
+    artifacts: [],
+    memoryWrites: [],
+    subAgents,
+  };
+}
+
+function updateMessages(messages: AgentMessage[], id: string | null, edit: (m: AgentMessage) => AgentMessage) {
+  const next = messages.slice();
+  for (let i = 0; i < next.length; i++) {
+    if (next[i]?.id === id) next[i] = edit(next[i]);
+  }
+  return next;
+}
+
 // ─── Store ───
 
 export const useAgentSessionStore = create<AgentSessionState>((set, get) => ({
-  sessionId: null,
-  isActive: false,
-  activeTurnId: null,
-  lastEventSequence: 0,
-
+  ...emptyConversation(null),
   sessions: [],
   sessionsLoading: false,
-
-  messages: [],
-  streamingMessageId: null,
-  streamingText: '',
-
-  streamingReasoningId: null,
-  streamingReasoningText: '',
-
-  toolCalls: {},
-
-  workflowSteps: [],
-  loopState: null,
-
-  confirmations: [],
-
-  artifacts: [],
-  memoryWrites: [],
-
-  subAgents: {},
 
   // ─── Session List Actions ───
 
@@ -187,6 +190,13 @@ export const useAgentSessionStore = create<AgentSessionState>((set, get) => ({
   },
 
   createNewSession: async (projectId: string, title?: string) => {
+    const activate = (summary: SessionSummary) => {
+      set((state) => ({
+        ...emptyConversation(summary.sessionId),
+        sessions: [summary, ...state.sessions],
+      }));
+      return summary.sessionId;
+    };
     try {
       const resp = await fetch(apiUrl('/sessions'), {
         method: 'POST',
@@ -195,40 +205,19 @@ export const useAgentSessionStore = create<AgentSessionState>((set, get) => ({
       });
       if (!resp.ok) throw new Error(`Failed to create session: ${resp.status}`);
       const created = await resp.json();
-      const sessionId = String(created.sessionId);
-      const summary: SessionSummary = {
-        sessionId,
+      return activate({
+        sessionId: String(created.sessionId),
         projectId: String(created.projectId),
         title: String(created.title || '新对话'),
         createdAt: Number(created.createdAt || Date.now()),
         updatedAt: Number(created.updatedAt || Date.now()),
         status: 'active',
         messageCount: 0,
-      };
-      set((state) => ({
-        sessions: [summary, ...state.sessions],
-        sessionId,  // Make this the active session
-        isActive: false,
-        messages: [],
-        toolCalls: {},
-        workflowSteps: [],
-        loopState: null,
-        confirmations: [],
-        artifacts: [],
-        memoryWrites: [],
-        subAgents: {},
-        streamingMessageId: null,
-        streamingText: '',
-        streamingReasoningId: null,
-        streamingReasoningText: '',
-        activeTurnId: null,
-        lastEventSequence: 0,
-      }));
-      return sessionId;
+      });
     } catch {
       // Fallback: generate a local session ID and still update the store
       const fallbackId = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const summary: SessionSummary = {
+      return activate({
         sessionId: fallbackId,
         projectId,
         title: title || '新对话',
@@ -236,51 +225,13 @@ export const useAgentSessionStore = create<AgentSessionState>((set, get) => ({
         updatedAt: Date.now(),
         status: 'active',
         messageCount: 0,
-      };
-      set((state) => ({
-        sessions: [summary, ...state.sessions],
-        sessionId: fallbackId,
-        isActive: false,
-        messages: [],
-        toolCalls: {},
-        workflowSteps: [],
-        loopState: null,
-        confirmations: [],
-        artifacts: [],
-        memoryWrites: [],
-        subAgents: {},
-        streamingMessageId: null,
-        streamingText: '',
-        streamingReasoningId: null,
-        streamingReasoningText: '',
-        activeTurnId: null,
-        lastEventSequence: 0,
-      }));
-      return fallbackId;
+      });
     }
   },
 
   switchToSession: async (sessionId: string) => {
     if (!sessionId) return;
-    // Clear current state first
-    set({
-      sessionId,
-      isActive: false,
-      messages: [],
-      streamingMessageId: null,
-      streamingText: '',
-      streamingReasoningId: null,
-      streamingReasoningText: '',
-      activeTurnId: null,
-      lastEventSequence: 0,
-      toolCalls: {},
-      workflowSteps: [],
-      loopState: null,
-      confirmations: [],
-      artifacts: [],
-      memoryWrites: [],
-    });
-
+    set(emptyConversation(sessionId, get().subAgents));
     try {
       // Load messages from backend
       const resp = await fetch(apiUrl(`/sessions/${encodeURIComponent(sessionId)}/messages`));
@@ -330,7 +281,7 @@ export const useAgentSessionStore = create<AgentSessionState>((set, get) => ({
   advanceEventSequence: (turnId, sequence) => {
     const state = get();
     if (state.activeTurnId !== turnId || sequence <= state.lastEventSequence) return false;
-    set({ lastEventSequence: sequence });
+    set({ ...state, lastEventSequence: sequence }, true);
     return true;
   },
 
@@ -368,19 +319,17 @@ export const useAgentSessionStore = create<AgentSessionState>((set, get) => ({
   /** Directly append text to the streaming message content for real-time display */
   appendToStreamingMessage: (text) =>
     set((state) => ({
+      ...state,
       streamingText: state.streamingText + text,
-      messages: state.messages.map((m) =>
-        m.id === state.streamingMessageId ? { ...m, content: m.content + text } : m
-      ),
-    })),
+      messages: updateMessages(state.messages, state.streamingMessageId,
+        (m) => ({ ...m, content: m.content + text })),
+    }), true),
 
   finalizeStreaming: () => {
     const { streamingMessageId } = get();
     if (!streamingMessageId) return;
     set((state) => ({
-      messages: state.messages.map((m) =>
-        m.id === streamingMessageId ? { ...m, isStreaming: false } : m
-      ),
+      messages: updateMessages(state.messages, streamingMessageId, (m) => ({ ...m, isStreaming: false })),
       streamingMessageId: null,
       streamingText: '',
     }));
@@ -391,19 +340,16 @@ export const useAgentSessionStore = create<AgentSessionState>((set, get) => ({
 
   appendToStreamingReasoning: (text: string) =>
     set((state) => ({
+      ...state,
       streamingReasoningText: state.streamingReasoningText + text,
-      messages: state.messages.map((m) =>
-        m.id === state.streamingReasoningId
-          ? { ...m, reasoningContent: (m.reasoningContent || '') + text, isReasoningStreaming: true }
-          : m
-      ),
-    })),
+      messages: updateMessages(state.messages, state.streamingReasoningId,
+        (m) => ({ ...m, reasoningContent: (m.reasoningContent || '') + text, isReasoningStreaming: true })),
+    }), true),
 
   finalizeReasoning: () =>
     set((state) => ({
-      messages: state.messages.map((m) =>
-        m.id === state.streamingReasoningId ? { ...m, isReasoningStreaming: false } : m
-      ),
+      messages: updateMessages(state.messages, state.streamingReasoningId,
+        (m) => ({ ...m, isReasoningStreaming: false })),
       streamingReasoningId: null,
       streamingReasoningText: '',
     })),
@@ -488,23 +434,5 @@ export const useAgentSessionStore = create<AgentSessionState>((set, get) => ({
 
   clearSubAgents: () => set({ subAgents: {} }),
 
-  clearSession: () =>
-    set({
-      sessionId: null,
-      isActive: false,
-      messages: [],
-      toolCalls: {},
-      workflowSteps: [],
-      loopState: null,
-      confirmations: [],
-      artifacts: [],
-      memoryWrites: [],
-      subAgents: {},
-      streamingMessageId: null,
-      streamingText: '',
-      streamingReasoningId: null,
-      streamingReasoningText: '',
-      activeTurnId: null,
-      lastEventSequence: 0,
-    }),
+  clearSession: () => set((state) => ({ ...state, ...emptyConversation(null) }), true),
 }));

@@ -8,7 +8,6 @@
  * `useStructureRender` hook.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import type { $3Dmol } from '3dmol';
 import type { Structure } from '@/types';
 import {
   type DisplayAtom,

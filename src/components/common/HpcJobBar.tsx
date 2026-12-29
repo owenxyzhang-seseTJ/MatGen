@@ -11,19 +11,11 @@ import {
   CheckCircleFilled,
   ClockCircleOutlined,
 } from '@ant-design/icons';
-import { listHpcJobs, getHpcJobHeartbeat, getHpcPollingConfig, type HpcJobRecord, type HpcPollingConfig } from '@/services/api';
+import {
+  DEFAULT_POLLING_CONFIG, getHpcJobHeartbeat, getHpcPollingConfig, listHpcJobs,
+  type HpcJobHeartbeat, type HpcJobRecord, type HpcPollingConfig,
+} from '@/services/api';
 import { normalizeProgressPercent } from '@/utils/hpcProgress';
-
-interface HeartbeatData {
-  progress: number;
-  convergence_status: string;
-  elapsed_seconds: number;
-  estimated_remaining_seconds: number;
-  convergence_metrics?: {
-    criterion_description: string;
-    convergence_criterion_met: boolean;
-  };
-}
 
 const JOB_ICONS: Record<string, { icon: string; color: string; label: string }> = {
   vasp:   { icon: '⚛️', color: '#2563eb', label: 'VASP' },
@@ -33,18 +25,14 @@ const JOB_ICONS: Record<string, { icon: string; color: string; label: string }> 
   gaussian: { icon: '🎯', color: '#db2777', label: 'Gaussian' },
 };
 
-const DEFAULT_POLLING_CONFIG: HpcPollingConfig = { running: 15, submitted: 30, queued: 60 };
-
 function pollingMsForJobs(jobs: HpcJobRecord[], config: HpcPollingConfig): number {
-  const active = jobs.filter((job) => ['submitted', 'queued', 'running'].includes(job.status));
-  const seconds = active.length
-    ? Math.min(...active.map((job) => {
-        if (job.status === 'queued') return config.queued;
-        if (job.status === 'submitted') return config.submitted;
-        return config.running;
-      }))
-    : config.running;
-  return Math.max(5000, seconds * 1000);
+  let seconds = Infinity;
+  for (const { status } of jobs) {
+    if (status === 'running' || status === 'queued' || status === 'submitted') {
+      seconds = Math.min(seconds, config[status]);
+    }
+  }
+  return Math.max(5000, (seconds === Infinity ? config.running : seconds) * 1000);
 }
 
 function detectJobIcon(calcType: string): { icon: string; color: string; label: string } {
@@ -57,7 +45,7 @@ function detectJobIcon(calcType: string): { icon: string; color: string; label: 
 
 const HpcJobBar: React.FC = () => {
   const [jobs, setJobs] = useState<HpcJobRecord[]>([]);
-  const [heartbeats, setHeartbeats] = useState<Record<string, HeartbeatData>>({});
+  const [heartbeats, setHeartbeats] = useState<Record<string, HpcJobHeartbeat>>({});
   const [expanded, setExpanded] = useState(true);
   const [pollingConfig, setPollingConfig] = useState<HpcPollingConfig>(DEFAULT_POLLING_CONFIG);
 
@@ -68,7 +56,7 @@ const HpcJobBar: React.FC = () => {
       setJobs(active);
       if (active.length === 0) return;
 
-      const hbMap: Record<string, HeartbeatData> = {};
+      const hbMap: Record<string, HpcJobHeartbeat> = {};
       await Promise.all(active.map(async (job) => {
         try { const hb = await getHpcJobHeartbeat(job.jobId); hbMap[job.jobId] = hb; } catch {}
       }));

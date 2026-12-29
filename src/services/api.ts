@@ -147,6 +147,8 @@ export interface HpcPollingConfig {
   queued: number;
 }
 
+export const DEFAULT_POLLING_CONFIG: HpcPollingConfig = { running: 15, submitted: 30, queued: 60 };
+
 export async function getHpcPollingConfig(): Promise<HpcPollingConfig> {
   return api('/settings/hpc-polling');
 }
@@ -746,7 +748,7 @@ export async function listHpcJobs(projectId?: string, sessionId?: string): Promi
   return rows.map(normalizeHpcJob);
 }
 
-export async function getHpcJobHeartbeat(jobId: string): Promise<{
+export interface HpcJobHeartbeat {
   job_id: string;
   status: string;
   calc_type: string;
@@ -764,8 +766,10 @@ export async function getHpcJobHeartbeat(jobId: string): Promise<{
     convergence_criterion_met: boolean;
     criterion_description: string;
   };
-}> {
-  return api<any>(`/hpc/jobs/${encodeURIComponent(jobId)}/heartbeat`);
+}
+
+export async function getHpcJobHeartbeat(jobId: string): Promise<HpcJobHeartbeat> {
+  return api<HpcJobHeartbeat>(`/hpc/jobs/${encodeURIComponent(jobId)}/heartbeat`);
 }
 
 export async function getHpcJob(jobId: string): Promise<HpcJobRecord> {

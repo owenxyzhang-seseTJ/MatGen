@@ -38,7 +38,6 @@ import {
   CloudOutlined,
   UserOutlined,
   SafetyCertificateOutlined,
-  TeamOutlined,
  DatabaseOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';

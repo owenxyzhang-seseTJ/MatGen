@@ -22,12 +22,7 @@ function flush(): void {
   if (import.meta.env.DEV) {
     console.debug('[streamBatcher] Flushing', text.length, 'chars');
   }
-  useAgentSessionStore.setState((state) => ({
-    streamingText: state.streamingText + text,
-    messages: state.messages.map((m) =>
-      m.id === state.streamingMessageId ? { ...m, content: m.content + text } : m
-    ),
-  }));
+  useAgentSessionStore.getState().appendToStreamingMessage(text);
 }
 
 /** Buffer a text-delta; flush will happen on the next animation frame. */

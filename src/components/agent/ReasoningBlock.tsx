@@ -54,7 +54,6 @@ interface ReasoningBlockProps {
 const ReasoningBlock: React.FC<ReasoningBlockProps> = ({ content, isStreaming, messageId }) => {
   const [expanded, setExpanded] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
-  const shouldAutoScrollRef = useRef(true);
 
   // While streaming and expanded, auto-scroll the content area
   useEffect(() => {
