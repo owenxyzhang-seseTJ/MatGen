@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ..db import get_db
-from ..services.agent_skills import SKILLS
+from ..services.skill_provider import skill_inventory
 
 router = APIRouter()
 
@@ -26,41 +26,7 @@ class CreateSkillRequest(BaseModel):
 @router.get("/api/skills")
 async def list_skills():
     """List all skills — built-in + custom."""
-    builtin = []
-    for name, skill in SKILLS.items():
-        builtin.append({
-            "name": name,
-            "slash": skill.slash,
-            "description": skill.description,
-            "tool_count": len(skill.tool_names),
-            "type": "builtin",
-        })
-
-    custom = []
-    try:
-        with get_db() as db:
-            rows = db.conn.execute(
-                "SELECT name, slash, description, tool_names FROM custom_skills ORDER BY created_at ASC"
-            ).fetchall()
-            for row in rows:
-                d = dict(row)
-                tool_names = json.loads(d.get("tool_names") or "[]")
-                custom.append({
-                    "name": d["name"],
-                    "slash": d.get("slash", f"/{d['name']}"),
-                    "description": d.get("description", ""),
-                    "tool_count": len(tool_names) if isinstance(tool_names, list) else 0,
-                    "type": "custom",
-                })
-    except Exception:
-        pass
-
-    return {
-        "total": len(builtin) + len(custom),
-        "builtin_count": len(builtin),
-        "custom_count": len(custom),
-        "skills": builtin + custom,
-    }
+    return skill_inventory(allow_partial=True)
 
 
 @router.post("/api/skills")

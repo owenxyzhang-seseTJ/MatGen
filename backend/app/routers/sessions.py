@@ -1,26 +1,15 @@
 """Session recovery, messages, tool-calls, and artifacts routes."""
 from __future__ import annotations
 
-import json
 import time
 import uuid
 
 from fastapi import APIRouter, HTTPException
 
 from ..db import get_db
+from ..services.serializers import _json_fallback as _json_loads
 
 router = APIRouter()
-
-
-def _json_loads(value, fallback=None):
-    if value is None:
-        return fallback
-    if not isinstance(value, str):
-        return value
-    try:
-        return json.loads(value)
-    except Exception:
-        return fallback
 
 
 @router.get('/api/sessions/{project_id}')

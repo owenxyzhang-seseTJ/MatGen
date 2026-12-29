@@ -16,10 +16,12 @@ from pathlib import Path
 from typing import Any
 
 from . import BaseTool, RiskInfo, ToolResult
-from .material_workflows import DEFAULT_REMOTE_ROOT
+from .material_workflows import (
+    DEFAULT_REMOTE_ROOT as DEFAULT_REMOTE_ROOT, EV_TO_KJMOL as EV_TO_KJMOL, _artifact, _atom_fractional,
+    _data_dir as _data_dir, _project_dir, _safe_name,
+)
 
 
-EV_TO_KJMOL = 96.48533212
 HARTREE_TO_KJMOL = 2625.499638
 
 CP2K_GTH_Q = {
@@ -144,50 +146,6 @@ COMPUTE_PRESETS: list[dict[str, Any]] = [
 ]
 
 
-def _data_dir() -> Path:
-    import os
-    return Path(os.getenv('MATGEN_DATA_DIR', Path.home() / '.matgen' / 'data')).expanduser()
-
-
-def _safe_name(value: Any) -> str:
-    base = Path(str(value or 'item')).stem
-    base = re.sub(r'[^A-Za-z0-9_.-]+', '_', base).strip('_')
-    return base or 'item'
-
-
-def _project_dir(project_id: str, *parts: str) -> Path:
-    root = _data_dir() / 'projects' / _safe_name(project_id)
-    path = root.joinpath(*parts)
-    path.mkdir(parents=True, exist_ok=True)
-    return path
-
-
-def _artifact(name: str, kind: str, path: Path, content: str | None = None) -> dict:
-    if content is None and path.exists() and path.is_file() and path.stat().st_size < 2_000_000:
-        content = path.read_text(encoding='utf-8', errors='replace')
-    return {
-        'id': str(uuid.uuid4()),
-        'name': name,
-        'type': kind,
-        'size': path.stat().st_size if path.exists() else len((content or '').encode()),
-        'path': str(path),
-        'modifiedAt': int(time.time() * 1000),
-        **({'content': content} if content is not None else {}),
-    }
-
-
-def _atom_fractional(atom: dict) -> tuple[float, float, float]:
-    for key in ('fractional', 'frac', 'frac_coords'):
-        value = atom.get(key)
-        if isinstance(value, (list, tuple)) and len(value) >= 3:
-            return float(value[0]), float(value[1]), float(value[2])
-    return (
-        float(atom.get('x') or atom.get('fracX') or atom.get('fract_x') or 0),
-        float(atom.get('y') or atom.get('fracY') or atom.get('fract_y') or 0),
-        float(atom.get('z') or atom.get('fracZ') or atom.get('fract_z') or 0),
-    )
-
-
 def _atom_element(atom: dict) -> str:
     return str(atom.get('element') or atom.get('symbol') or 'X').strip() or 'X'
 
@@ -204,21 +162,27 @@ def _lattice(structure: dict) -> dict:
     }
 
 
+def _cartesian_rows(atoms, structure, lattice=None):
+    """Reuse draft orthogonal cell lengths only when fractional sites need them."""
+    for atom in atoms:
+        if 'cartX' in atom and 'cartY' in atom and 'cartZ' in atom:
+            yield atom, float(atom['cartX']), float(atom['cartY']), float(atom['cartZ'])
+        else:
+            x, y, z = _atom_fractional(atom)
+            if lattice is None:
+                lattice = _lattice(structure)
+            yield atom, x * lattice['a'], y * lattice['b'], z * lattice['c']
+
+
 def _cartesian(atom: dict, structure: dict) -> tuple[float, float, float]:
-    if all(k in atom for k in ('cartX', 'cartY', 'cartZ')):
-        return float(atom['cartX']), float(atom['cartY']), float(atom['cartZ'])
-    x, y, z = _atom_fractional(atom)
-    lat = _lattice(structure)
-    # Draft conversion for mostly orthogonal cells. The original CIF is still
-    # preserved separately when present; production inputs should be checked.
-    return x * lat['a'], y * lat['b'], z * lat['c']
+    _, x, y, z = next(_cartesian_rows((atom,), structure))
+    return x, y, z
 
 
 def _structure_xyz(structure: dict, title: str = 'Urania structure') -> str:
     atoms = structure.get('atoms') or [{'element': 'X', 'x': 0, 'y': 0, 'z': 0}]
     lines = [str(len(atoms)), title]
-    for atom in atoms:
-        x, y, z = _cartesian(atom, structure)
+    for atom, x, y, z in _cartesian_rows(atoms, structure):
         lines.append(f'{_atom_element(atom):<2} {x: .10f} {y: .10f} {z: .10f}')
     return '\n'.join(lines) + '\n'
 
@@ -447,8 +411,7 @@ def _lammps_data(structure: dict) -> str:
     for el, idx in type_by_el.items():
         lines.append(f'{idx} 12.000 # {el} replace with validated mass')
     lines.extend(['', 'Atoms # full', ''])
-    for i, atom in enumerate(atoms, start=1):
-        x, y, z = _cartesian(atom, structure)
+    for i, (atom, x, y, z) in enumerate(_cartesian_rows(atoms, structure, lat), start=1):
         charge = float(atom.get('charge') or 0.0)
         lines.append(f'{i} 1 {type_by_el[_atom_element(atom)]} {charge:.8f} {x:.8f} {y:.8f} {z:.8f}')
     return '\n'.join(lines) + '\n'
@@ -527,8 +490,7 @@ def _gaussian_input(structure: dict, preset: dict) -> str:
     layer = ''
     if 'ONIOM' in str(route).upper():
         layer = ' H'
-    for atom in atoms:
-        x, y, z = _cartesian(atom, structure)
+    for atom, x, y, z in _cartesian_rows(atoms, structure):
         lines.append(f'{_atom_element(atom):<2}{layer} {x: .10f} {y: .10f} {z: .10f}')
     if preset.get('scenario') == 'pbc':
         lat = _lattice(structure)

@@ -10,14 +10,13 @@ import asyncio
 import json
 import logging
 import os
-import resource
 import shlex
 import shutil
 import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import AsyncGenerator, Optional
+from typing import Any, AsyncGenerator, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -188,7 +187,7 @@ class ReasoningDoneEvent(PlannerEvent):
         self.message_id = message_id
 
 
-class ToolCallEvent(PlannerEvent):
+class _ToolCall(PlannerEvent):
     event_type = 'tool_call'
 
     def __init__(
@@ -207,25 +206,12 @@ class ToolCallEvent(PlannerEvent):
         self.requires_confirmation = requires_confirmation
 
 
-class ToolCallStartedEvent(PlannerEvent):
-    """Frontend-visible tool call that has already been executed by Urania."""
+class ToolCallEvent(_ToolCall):
+    """Request execution by the harness."""
 
-    event_type = 'tool_call'
 
-    def __init__(
-        self,
-        call_id: str,
-        tool_name: str,
-        params: dict,
-        risk_level: str = 'safe',
-        requires_confirmation: bool = False,
-    ):
-        self.call_id = call_id
-        self.tool_name = tool_name
-        self.params = params
-        self.status = 'preparing'
-        self.risk_level = risk_level
-        self.requires_confirmation = requires_confirmation
+class ToolCallStartedEvent(_ToolCall):
+    """Report a call already executed by Urania without requesting it again."""
 
 
 class ToolResultEvent(PlannerEvent):

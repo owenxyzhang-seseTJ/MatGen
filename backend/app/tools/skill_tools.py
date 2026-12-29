@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any
 
 from . import BaseTool, RiskInfo, ToolResult
 from ..db import get_db
@@ -52,7 +51,7 @@ class CreateSkillTool(BaseTool):
         description = params.get("description", "")
         tool_names = params.get("toolNames") or params.get("tool_names") or []
         instructions = params.get("instructions", "")
-        keywords = params.get("keywords") or params.get("keywords") or []
+        keywords = params.get("keywords") or []
 
         with get_db() as db:
             db.conn.execute(
@@ -145,41 +144,9 @@ class ListSkillsTool(BaseTool):
         return RiskInfo("safe", False, "List agent skills")
 
     async def execute(self, params: dict) -> ToolResult:
-        # Get built-in skills
-        from ..services.agent_skills import SKILLS
-        builtin = []
-        for name, skill in SKILLS.items():
-            builtin.append({
-                "name": name,
-                "slash": skill.slash,
-                "description": skill.description,
-                "tool_count": len(skill.tool_names),
-                "type": "builtin",
-            })
+        from ..services.skill_provider import skill_inventory
 
-        # Get custom skills
-        custom = []
-        with get_db() as db:
-            rows = db.conn.execute(
-                "SELECT name, slash, description, tool_names FROM custom_skills ORDER BY created_at ASC"
-            ).fetchall()
-            for row in rows:
-                d = dict(row)
-                tool_names = json.loads(d.get("tool_names") or "[]")
-                custom.append({
-                    "name": d["name"],
-                    "slash": d.get("slash", f"/{d['name']}"),
-                    "description": d.get("description", ""),
-                    "tool_count": len(tool_names) if isinstance(tool_names, list) else 0,
-                    "type": "custom",
-                })
-
-        return ToolResult(data={
-            "total": len(builtin) + len(custom),
-            "builtin_count": len(builtin),
-            "custom_count": len(custom),
-            "skills": builtin + custom,
-        })
+        return ToolResult(data=skill_inventory())
 
 
 class DeleteSkillTool(BaseTool):

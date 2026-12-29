@@ -18,7 +18,7 @@ from typing import AsyncGenerator, Optional
 
 from ..db import get_db
 from ..tools import ToolRegistry, RiskInfo
-from .agent_context import AgentContextBuilder, summarize_tool_result
+from .agent_context import AgentContextBuilder, _load_json, summarize_tool_result
 from .agent_prompt import PromptBuilder
 from .agent_suggestions import generate_suggestions, update_belief_after_session, consolidate_memories, get_research_continuation
 from .agent_skills import filter_tool_schemas, select_skill, strip_slash_command
@@ -767,6 +767,18 @@ class AgentHarness:
 
         self._cancel_flags.pop(session_id, None)
 
+    def _skill_context(self, active_skill):
+        skill_info = {
+            'name': active_skill.name,
+            'slash': active_skill.slash,
+            'description': active_skill.description,
+            'instructions': active_skill.instructions,
+            'toolNames': list(active_skill.tool_names),
+        }
+        all_tools = self.tool_registry.list_schemas()
+        skill_tools = filter_tool_schemas(all_tools, active_skill) or all_tools
+        return skill_info, skill_tools, len(all_tools)
+
     async def run_session(self, session_id: str, message: str, context: dict, planner: UraniaPlanner) -> AsyncGenerator[str, None]:
         self._cancel_flags.pop(session_id, None)
         project_id = context.get('projectId') or context.get('project_id') or 'default'
@@ -805,15 +817,7 @@ class AgentHarness:
         if structure:
             context = {**context, 'structure': structure, 'structureId': structure.get('structureId')}
         workspace = self.session_workspace(project_id, session_id)
-        skill_info = {
-            'name': active_skill.name,
-            'slash': active_skill.slash,
-            'description': active_skill.description,
-            'instructions': active_skill.instructions,
-            'toolNames': list(active_skill.tool_names),
-        }
-        all_tools = self.tool_registry.list_schemas()
-        skill_tools = filter_tool_schemas(all_tools, active_skill) or all_tools
+        skill_info, skill_tools, total_tools = self._skill_context(active_skill)
         workflow_state = self.context_builder.initial_state(
             session_id=session_id,
             project_id=project_id,
@@ -830,7 +834,7 @@ class AgentHarness:
             'workDir': str(self.data_dir),
             'sessionWorkspace': str(workspace),
             'tools': skill_tools,
-            'allToolsCount': len(all_tools),
+            'allToolsCount': total_tools,
             'activeSkill': active_skill.name,
             'activeSkillInfo': skill_info,
             'workflowState': workflow_state,
@@ -1024,15 +1028,7 @@ class AgentHarness:
         user_message = next((m.get('content') or '' for m in reversed(messages) if m.get('role') == 'user'), '')
         workspace = self.session_workspace(project_id, session_id)
         active_skill = select_skill(user_message, context)
-        skill_info = {
-            'name': active_skill.name,
-            'slash': active_skill.slash,
-            'description': active_skill.description,
-            'instructions': active_skill.instructions,
-            'toolNames': list(active_skill.tool_names),
-        }
-        all_tools = self.tool_registry.list_schemas()
-        skill_tools = filter_tool_schemas(all_tools, active_skill) or all_tools
+        skill_info, skill_tools, total_tools = self._skill_context(active_skill)
         workflow_state = self.context_builder.initial_state(
             session_id=session_id,
             project_id=project_id,
@@ -1052,7 +1048,7 @@ class AgentHarness:
                 'workDir': str(self.data_dir),
                 'sessionWorkspace': str(workspace),
                 'tools': skill_tools,
-                'allToolsCount': len(all_tools),
+                'allToolsCount': total_tools,
                 'activeSkill': active_skill.name,
                 'activeSkillInfo': skill_info,
                 'workflowState': workflow_state,
@@ -1318,13 +1314,7 @@ class AgentHarness:
     def sanitize_payload(self, payload):
         return _sanitize_payload(payload)
 
-    def _load_json_field(self, value, fallback=None):
-        if not isinstance(value, str):
-            return value
-        try:
-            return json.loads(value)
-        except Exception:
-            return fallback
+    _load_json_field = staticmethod(_load_json)
 
     def request_cancel(self, session_id: str):
         self._cancel_flags[session_id] = True

@@ -4249,27 +4249,7 @@ function extractRenderableBaseAtoms() {
 
 function extractRenderableBaseBonds(baseAtoms) {
   const indexLookup = new Map(baseAtoms.map((atom, index) => [atom.rawIndex, index]));
-  const seen = new Set();
-  const bonds = [];
-
-  baseAtoms.forEach((atom, atomIndex) => {
-    atom.bonds.forEach((ref, bondIndex) => {
-      const otherIndex = indexLookup.get(ref);
-      if (otherIndex === undefined || otherIndex === atomIndex) return;
-
-      const key = atomIndex < otherIndex ? `${atomIndex}-${otherIndex}` : `${otherIndex}-${atomIndex}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-
-      bonds.push({
-        a: atomIndex,
-        b: otherIndex,
-        order: Number(atom.bondOrder[bondIndex] || 1),
-      });
-    });
-  });
-
-  return bonds;
+  return collectBonds(baseAtoms, indexLookup);
 }
 
 function fractToCartesian(fract, cell) {
@@ -5468,15 +5448,18 @@ async function optimizeWithLocalRDKit(atoms, steps) {
 
 function extractOptimizationGraph(atoms) {
   const lookup = new Map();
-  const edges = [];
-  const seen = new Set();
-
   atoms.forEach((atom, index) => {
     lookup.set(index, index);
     if (atom.index !== undefined) lookup.set(atom.index, index);
     if (atom.serial !== undefined) lookup.set(atom.serial, index);
   });
 
+  return collectBonds(atoms, lookup);
+}
+
+function collectBonds(atoms, lookup) {
+  const edges = [];
+  const seen = new Set();
   atoms.forEach((atom, index) => {
     const bonds = Array.isArray(atom.bonds) ? atom.bonds : [];
     const bondOrders = Array.isArray(atom.bondOrder) ? atom.bondOrder : [];
@@ -5485,7 +5468,7 @@ function extractOptimizationGraph(atoms) {
       const otherIndex = lookup.get(ref);
       if (otherIndex === undefined || otherIndex === index) return;
 
-      const key = index < otherIndex ? `${index}-${otherIndex}` : `${otherIndex}-${index}`;
+      const key = Math.min(index, otherIndex) * atoms.length + Math.max(index, otherIndex);
       if (seen.has(key)) return;
 
       seen.add(key);
@@ -5832,30 +5815,46 @@ function computeAngleRmsd(points, neighborMap, geometryInfo) {
   return count ? Math.sqrt(total / count) : 0;
 }
 
-function computeClashScore(points, excludedPairs) {
+// The score and relaxation use the same nonbonded cutoff. Only relaxation
+// separates coincident sites before computing a force.
+function computeClashScore(points, excludedPairs, forces, radii = points.map(p => getCovalentRadius(p.element))) {
   let penalty = 0;
-
   for (let i = 0; i < points.length; i += 1) {
+    const a = points[i];
     for (let j = i + 1; j < points.length; j += 1) {
-      if (excludedPairs[i].has(j)) continue;
-
-      const a = points[i];
       const b = points[j];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const dz = b.z - a.z;
-      const distance = Math.hypot(dx, dy, dz);
-      const minDistance = (getCovalentRadius(a.element) + getCovalentRadius(b.element)) * 1.28;
-      if (distance < minDistance) {
+      const minDistance = (radii[i] + radii[j]) * 1.28;
+      let dx = b.x - a.x;
+      if (Math.abs(dx) >= minDistance) continue;
+      let dy = b.y - a.y;
+      if (Math.abs(dy) >= minDistance) continue;
+      let dz = b.z - a.z;
+      if (Math.abs(dz) >= minDistance || excludedPairs[i].has(j)) continue;
+      let distance = Math.hypot(dx, dy, dz);
+      if (distance >= minDistance) continue;
+      if (!forces) {
         penalty += (minDistance - distance) ** 2;
+        continue;
       }
+      if (distance < 1e-6) {
+        dx = 0.025;
+        dy = -0.015;
+        dz = 0.02;
+        distance = Math.hypot(dx, dy, dz);
+      }
+      const scale = (0.085 * (minDistance - distance)) / distance;
+      forces[i].x -= dx * scale;
+      forces[i].y -= dy * scale;
+      forces[i].z -= dz * scale;
+      forces[j].x += dx * scale;
+      forces[j].y += dy * scale;
+      forces[j].z += dz * scale;
     }
   }
-
   return penalty;
 }
 
-function computePlanarityScore(points, planarityGroups) {
+function computePlanarityScore(points, planarityGroups, forces) {
   let penalty = 0;
 
   planarityGroups.forEach((group) => {
@@ -5874,7 +5873,13 @@ function computePlanarityScore(points, planarityGroups) {
 
     group.forEach((index) => {
       const dist = dotVectors(subVectors(points[index], centroid), normal);
-      penalty += dist * dist;
+      if (forces) {
+        forces[index].x -= normal.x * dist * 0.11;
+        forces[index].y -= normal.y * dist * 0.11;
+        forces[index].z -= normal.z * dist * 0.11;
+      } else {
+        penalty += dist * dist;
+      }
     });
   });
 
@@ -5899,8 +5904,7 @@ function scoreOptimization(points, edges, neighborMap, geometryInfo, excludedPai
 function runSingleOptimization(points, edges, neighborMap, geometryInfo, planarityGroups, excludedPairs, steps) {
   const bondK = 0.24;
   const angleK = 0.06;
-  const planarityK = 0.11;
-  const repulsionK = 0.085;
+  const radii = points.map(p => getCovalentRadius(p.element));
   const damping = 0.78;
 
   for (let iteration = 0; iteration < steps; iteration += 1) {
@@ -5976,62 +5980,8 @@ function runSingleOptimization(points, edges, neighborMap, geometryInfo, planari
       }
     });
 
-    planarityGroups.forEach((group) => {
-      const centroid = group.reduce((acc, index) => addVectors(acc, points[index]), { x: 0, y: 0, z: 0 });
-      centroid.x /= group.length;
-      centroid.y /= group.length;
-      centroid.z /= group.length;
-
-      let normal = { x: 0, y: 0, z: 0 };
-      for (let i = 0; i < group.length; i += 1) {
-        const current = subVectors(points[group[i]], centroid);
-        const next = subVectors(points[group[(i + 1) % group.length]], centroid);
-        normal = addVectors(normal, crossVectors(current, next));
-      }
-      normal = normalizeSafe(normal);
-
-      group.forEach((index) => {
-        const dist = dotVectors(subVectors(points[index], centroid), normal);
-        forces[index].x -= normal.x * dist * planarityK;
-        forces[index].y -= normal.y * dist * planarityK;
-        forces[index].z -= normal.z * dist * planarityK;
-      });
-    });
-
-    for (let i = 0; i < points.length; i += 1) {
-      for (let j = i + 1; j < points.length; j += 1) {
-        if (excludedPairs[i].has(j)) continue;
-
-        const a = points[i];
-        const b = points[j];
-        let dx = b.x - a.x;
-        let dy = b.y - a.y;
-        let dz = b.z - a.z;
-        let distance = Math.hypot(dx, dy, dz);
-
-        if (distance < 1e-6) {
-          dx = 0.025;
-          dy = -0.015;
-          dz = 0.02;
-          distance = Math.hypot(dx, dy, dz);
-        }
-
-        const minDistance = (getCovalentRadius(a.element) + getCovalentRadius(b.element)) * 1.28;
-        if (distance >= minDistance) continue;
-
-        const scale = (repulsionK * (minDistance - distance)) / distance;
-        const fx = dx * scale;
-        const fy = dy * scale;
-        const fz = dz * scale;
-
-        forces[i].x -= fx;
-        forces[i].y -= fy;
-        forces[i].z -= fz;
-        forces[j].x += fx;
-        forces[j].y += fy;
-        forces[j].z += fz;
-      }
-    }
+    computePlanarityScore(points, planarityGroups, forces);
+    computeClashScore(points, excludedPairs, forces, radii);
 
     let meanX = 0;
     let meanY = 0;

@@ -6,13 +6,7 @@ Use this reference when designing a course-report workflow, a group computationa
 
 ## Main agent
 
-The main workflow agent owns the plan and audit trail. It should:
-
-1. restate the scientific goal;
-2. classify the task as adsorption-site search, DFT adsorption energy, diffusion barrier, output parsing, or monitoring;
-3. assign subagents;
-4. require human approval for scientific settings;
-5. write a run log.
+Use these roles as optional divisions of work. One agent can complete the calculation. For handoffs share the scientific goal, input versions, fixed settings, acceptance criteria and run log. Revisit the design when evidence changes.
 
 ## Subagents
 
